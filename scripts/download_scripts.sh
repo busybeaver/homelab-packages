@@ -55,6 +55,7 @@ echo "Replacing old script files"
 cd .. || exit 1
 rm -rf ./scripts
 mv ./tmp/scripts ./scripts
+mv ./tmp/public_key ./public_key
 rm -rf ./tmp
 
 echo "download_scripts.sh script finished successfully at $(date)"
