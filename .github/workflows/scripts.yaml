@@ -87,6 +87,8 @@ jobs:
           cosign sign-blob \
             --key env://COSIGN_PRIVATE_KEY \
             --yes \
+            --new-bundle-format=false \
+            --use-signing-config=false \
             --output-signature "${CHECKSUM_FILE}.sig" \
             --verbose \
             "${CHECKSUM_FILE}"
