@@ -57,7 +57,8 @@ jobs:
           ref: ${{ github.head_ref }}
           # this is the token that the "git-auto-commit" action is using, so we use the one from the app
           # https://github.com/marketplace/actions/git-auto-commit#commits-made-by-this-action-do-not-trigger-new-workflow-runs
-          ssh-key: ${{ secrets.SSH_KEY }}
+          #ssh-key: ${{ secrets.SSH_KEY }}
+          persist-credentials: true
           fetch-depth: 1
 
       - name: Cosign - Setup
