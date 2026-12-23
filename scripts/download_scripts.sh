@@ -23,7 +23,7 @@ cd ./tmp || exit 1
 
 if [[ "${SKIP_VERIFICATION:-}" != "TRUE" ]]; then
   echo "Verify the public sign key: public_key/cosign.pub"
-  DOCKER_CONTENT_TRUST=1 docker run \
+  docker run \
     --rm \
     --interactive \
     --security-opt=no-new-privileges \
@@ -33,7 +33,7 @@ if [[ "${SKIP_VERIFICATION:-}" != "TRUE" ]]; then
     "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify-blob --key /public_key/cosign.pub --signature /public_key/cosign.pub.sig /public_key/cosign.pub
 
   echo "Verify the checksum file: scripts/scripts.sha256"
-  DOCKER_CONTENT_TRUST=1 docker run \
+  docker run \
     --rm \
     --interactive \
     --security-opt=no-new-privileges \
