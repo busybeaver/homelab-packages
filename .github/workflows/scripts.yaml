@@ -48,6 +48,13 @@ jobs:
             objects.githubusercontent.com:443
             sigstore-tuf-root.storage.googleapis.com:443
 
+      - name: GitHub - Generate App Token
+        id: github_generate_app_token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+        with:
+          app-id: ${{ secrets.REPOSITORY_ASSISTANT_APP_ID }}
+          private-key: ${{ secrets.REPOSITORY_ASSISTANT_PRIVATE_KEY }}
+      
       - name: Git - Checkout
         id: git_checkout
         # the persisted SSH key is required: git-auto-commit pushes the checksum and signature files with it
@@ -56,8 +63,7 @@ jobs:
           # https://github.com/marketplace/actions/git-auto-commit#checkout-the-correct-branch
           ref: ${{ github.head_ref }}
           # this is the token that the "git-auto-commit" action is using, so we use the one from the app
-          # https://github.com/marketplace/actions/git-auto-commit#commits-made-by-this-action-do-not-trigger-new-workflow-runs
-          #ssh-key: ${{ secrets.SSH_KEY }}
+          token: ${{ steps.github_generate_app_token.outputs.token }}
           persist-credentials: true
           fetch-depth: 1
 
