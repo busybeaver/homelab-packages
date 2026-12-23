@@ -73,7 +73,7 @@ for ASSET in SHA256SUMS SHA256SUMS.sigstore.json RELEASE "${DOCKER_COMPOSE_FILE}
 done
 
 echo "Verify the signature of SHA256SUMS"
-DOCKER_CONTENT_TRUST=1 docker run \
+docker run \
   --rm \
   --security-opt=no-new-privileges \
   --cap-drop all \
@@ -110,7 +110,7 @@ for DOCKER_COMPOSE_IMAGE in ${DOCKER_COMPOSE_IMAGES}; do
   # we can only verify the signature of our own images
   if [[ "${DOCKER_COMPOSE_IMAGE}" =~ ^ghcr\.io\/busybeaver\/homelab-packages\/.* ]]; then
     echo "Check signature for image: ${DOCKER_COMPOSE_IMAGE}"
-    DOCKER_CONTENT_TRUST=1 docker run \
+    docker run \
       --rm \
       --security-opt=no-new-privileges \
       --cap-drop all \
