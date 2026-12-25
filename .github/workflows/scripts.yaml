@@ -52,8 +52,9 @@ jobs:
         id: github_generate_app_token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
         with:
-          app-id: ${{ secrets.REPOSITORY_ASSISTANT_APP_ID }}
+          client-id: ${{ secrets.REPOSITORY_ASSISTANT_APP_ID }}
           private-key: ${{ secrets.REPOSITORY_ASSISTANT_PRIVATE_KEY }}
+          permission-contents: write
       
       - name: Git - Checkout
         id: git_checkout
