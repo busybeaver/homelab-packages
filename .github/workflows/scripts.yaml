@@ -55,7 +55,7 @@ jobs:
           client-id: ${{ secrets.REPOSITORY_ASSISTANT_APP_ID }}
           private-key: ${{ secrets.REPOSITORY_ASSISTANT_PRIVATE_KEY }}
           permission-contents: write
-      
+
       - name: Git - Checkout
         id: git_checkout
         # the persisted SSH key is required: git-auto-commit pushes the checksum and signature files with it
