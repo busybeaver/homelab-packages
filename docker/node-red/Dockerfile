@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-FROM nodered/node-red:4.1.18-20-minimal@sha256:a5fa26a4c06d13d9bf0b9657a9bb193ce592380c833a63396d09178c88b791d6
+FROM nodered/node-red:4.1.20-20-minimal@sha256:9f68f366fb25549cfbf9e37b9e56877eb3302ef7cdfdd9d95ef6a2f2c19cc12a
 
 ARG NPM_CACHE_FOLDER="/usr/src/node-red/npm_cache"
 
