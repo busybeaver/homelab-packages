@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   repository:
-    uses: busybeaver/homelab-shared/.github/workflows/repository.yaml@5fa6ba7119a0ebf968963dc6469c700c2352f05b # v1.1.178
+    uses: busybeaver/homelab-shared/.github/workflows/repository.yaml@663631c2e5e92a9e5571e20dbd651558ce9b038b # v1.1.183
     secrets:
       REPOSITORY_ASSISTANT_APP_ID: ${{ secrets.REPOSITORY_ASSISTANT_APP_ID }}
       REPOSITORY_ASSISTANT_PRIVATE_KEY: ${{ secrets.REPOSITORY_ASSISTANT_PRIVATE_KEY }}

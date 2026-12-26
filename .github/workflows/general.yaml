@@ -27,7 +27,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    uses: busybeaver/homelab-shared/.github/workflows/general.yaml@5fa6ba7119a0ebf968963dc6469c700c2352f05b # v1.1.178
+    uses: busybeaver/homelab-shared/.github/workflows/general.yaml@663631c2e5e92a9e5571e20dbd651558ce9b038b # v1.1.183
     with:
       lintDocker: true
       filterRegexExclude: .*\.github\/linters\/.*
