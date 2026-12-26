@@ -38,7 +38,7 @@ jobs:
 
     steps:
       - name: StepSecurity - Harden Github-hosted Runners
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        uses: step-security/harden-runner@v2.24.1
         with:
           egress-policy: audit
           disable-telemetry: true
@@ -50,7 +50,7 @@ jobs:
 
       - name: GitHub - Generate App Token
         id: github_generate_app_token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ secrets.REPOSITORY_ASSISTANT_APP_ID }}
           private-key: ${{ secrets.REPOSITORY_ASSISTANT_PRIVATE_KEY }}
@@ -59,7 +59,7 @@ jobs:
       - name: Git - Checkout
         id: git_checkout
         # the persisted SSH key is required: git-auto-commit pushes the checksum and signature files with it
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
+        uses: actions/checkout@v7.0.1 # zizmor: ignore[artipacked]
         with:
           # https://github.com/marketplace/actions/git-auto-commit#checkout-the-correct-branch
           ref: ${{ github.head_ref }}
@@ -70,7 +70,7 @@ jobs:
 
       - name: Cosign - Setup
         id: cosign_setup
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        uses: sigstore/cosign-installer@v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
@@ -108,7 +108,7 @@ jobs:
 
       - name: GitHub - Setup GPG Keys
         id: github_setup_gpg
-        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
+        uses: crazy-max/ghaction-import-gpg@v7.1.0
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
@@ -117,7 +117,7 @@ jobs:
 
       - name: Git - Commit and Push State Changes
         id: git_commit_push
-        uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7.3.1
+        uses: stefanzweifel/git-auto-commit-action@v7.3.1
         with:
           commit_message: "chore: update checksum and signature file [skip ci]"
           commit_options: '--no-verify'
