@@ -76,7 +76,8 @@ release() {
 # usage: deploy_dir ; fresh deployment directory with a public key and a running v2026.01.01-1 stack
 deploy_dir() {
   rm -rf -- "${work}/deploy" "${work}/server" "${work}/calls"
-  mkdir -p "${work}/deploy/public_key"
+  mkdir -p "${work}/deploy/public_key" "${work}/deploy/.sigstore-trust"
+  printf '{}\n' >"${work}/deploy/.sigstore-trust/trusted_root.json"
   printf 'PUBLIC KEY\n' >"${work}/deploy/public_key/cosign.pub"
   printf 'services: {}\n# release v2026.01.01-1\n' >"${work}/deploy/docker-compose.homelab.yaml"
   printf 'v2026.01.01-1\n' >"${work}/deploy/.deployed-release"
@@ -104,7 +105,8 @@ assert "replaces the compose file and records the release" deployed v2026.01.02-
 assert "keeps the previous compose file" grep -qx "# release v2026.01.01-1" "${work}/deploy/docker-compose.homelab.yaml.previous"
 assert "resolves the release from busybeaver-homelab/services" called "curl https://github.com/busybeaver-homelab/services/releases/latest"
 assert "downloads the target from the resolved tag" called "curl https://github.com/busybeaver-homelab/services/releases/download/v2026.01.02-1/docker-compose.homelab.yaml"
-assert "verifies the SHA256SUMS bundle with the local public key" called "verify-blob --key /public_key/cosign.pub --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS"
+assert "verifies the SHA256SUMS bundle with the local key and trusted root" called "verify-blob --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS"
+assert "disables networking for bundle verification and mounts the root read-only" called "--network none --volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro --volume ${work}/deploy/tmp:/release:ro"
 assert "mounts the local public key directory" called "--volume ${work}/deploy/public_key:/public_key:ro"
 assert "verifies own images with the homelab-packages annotation" called "--annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
 assert "does not verify foreign images" bash -c "! grep -F 'verify --key' '${work}/calls' | grep -qF 'postgres'"
@@ -159,6 +161,13 @@ release v2026.01.02-1
 rm "${work}/deploy/public_key/cosign.pub"
 run_script STUB_LATEST_TAG=v2026.01.02-1
 assert "missing public key fails before downloading" bash -c "[ ${status} -ne 0 ] && ! grep -qF 'curl' '${work}/calls' && grep -qF 'public key' '${work}/log'"
+
+deploy_dir
+release v2026.01.02-1
+rm "${work}/deploy/.sigstore-trust/trusted_root.json"
+run_script STUB_LATEST_TAG=v2026.01.02-1
+assert "missing trusted root leaves the running stack untouched" failed_with "Sigstore trusted root not found or empty"
+assert "missing trusted root fails before downloading assets" bash -c "! grep -qF 'releases/download' '${work}/calls'"
 
 deploy_dir
 rm "${work}/deploy/.deployed-release"
