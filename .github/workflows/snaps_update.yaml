@@ -39,7 +39,7 @@ jobs:
 
     steps:
       - name: StepSecurity - Harden Github-hosted Runners
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        uses: step-security/harden-runner@v2.24.1
         with:
           egress-policy: audit
           disable-telemetry: true
@@ -49,7 +49,7 @@ jobs:
 
       - name: Git - Checkout
         id: git_checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -85,7 +85,7 @@ jobs:
 
     steps:
       - name: StepSecurity - Harden Github-hosted Runners
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        uses: step-security/harden-runner@v2.24.1
         with:
           egress-policy: audit # update check pulls from various git sources
           disable-telemetry: true
@@ -93,7 +93,7 @@ jobs:
 
       - name: Git - Checkout
         id: git_checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
           # the Create Pull Request step authenticates with the app token itself
@@ -101,7 +101,7 @@ jobs:
 
       - name: yq - Setup
         id: yq_setup
-        uses: mikefarah/yq@c445872bc57a912fb752f753abb620fd249f8f09 # v4.55.1
+        uses: mikefarah/yq@v4.55.1
 
       - name: GitHub - Retrieve Repository Source and Current Version
         id: github_retrieve_data
@@ -125,7 +125,7 @@ jobs:
 
       - name: GitHub - Get Latest Release Version
         id: github_latest_version
-        uses: pozetroninc/github-action-get-latest-release@2a61c339ea7ef0a336d1daa35ef0cb1418e7676c # v0.8.0
+        uses: pozetroninc/github-action-get-latest-release@v0.8.0
         with:
           owner: ${{ steps.github_retrieve_data.outputs.source_git_org }}
           repo: ${{ steps.github_retrieve_data.outputs.source_git_repo }}
@@ -161,7 +161,7 @@ jobs:
 
       - name: GitHub - Generate App Token
         id: github_generate_app_token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: actions/create-github-app-token@v3.5.0
         if: steps.github_evaluate_data.outputs.version_updated == 'true'
         with:
           app-id: ${{ secrets.SNAP_PACKAGE_UPDATER_APP_ID }}
@@ -172,7 +172,7 @@ jobs:
 
       - name: GitHub - Setup GPG Keys
         id: github_setup_gpg
-        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
+        uses: crazy-max/ghaction-import-gpg@v7.1.0
         if: steps.github_evaluate_data.outputs.version_updated == 'true'
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -182,7 +182,7 @@ jobs:
 
       - name: GitHub - Create Pull Request
         id: github_create_pr
-        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        uses: peter-evans/create-pull-request@v8.1.4
         if: steps.github_evaluate_data.outputs.version_updated == 'true'
         with:
           token: ${{ steps.github_generate_app_token.outputs.token }}
