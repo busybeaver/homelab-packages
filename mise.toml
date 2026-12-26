@@ -18,7 +18,7 @@
 "aqua:cocogitto/cocogitto" = "7.0.0" # conventional commits (cog.toml)
 # the linters of the super-linter CI checks, so they run locally as well (configs in .github/linters)
 "aqua:hadolint/hadolint" = "2.17.0"
-"github:editorconfig-checker/editorconfig-checker" = "4.0.2"
+"github:editorconfig-checker/editorconfig-checker" = "v4.1.0"
 "aqua:gitleaks/gitleaks" = "8.30.1"
 "aqua:rvben/rumdl" = "0.4.3" # Markdown, reads the markdownlint config
 
