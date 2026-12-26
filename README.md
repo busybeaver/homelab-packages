@@ -35,6 +35,26 @@ Docker images are pushed/published to GitHub packages (the ghcr.io registry) wit
 
 Some scripts that automate frequently conducted tasks.
 
+### Refresh Sigstore trust material on a NAS
+
+Run [`refresh_sigstore_trusted_root.sh`](scripts/refresh_sigstore_trusted_root.sh) once before using
+[`download_docker_compose.sh`](scripts/download_docker_compose.sh), then schedule it daily as the deployment user. The task needs access to Docker and uses the digest-pinned Cosign image.
+In the NAS task scheduler, use absolute paths for the script and deployment directory:
+
+```bash
+export CHECKOUT_DIRECTORY=/absolute/path/to/deployment
+bash /absolute/path/to/homelab-packages/scripts/refresh_sigstore_trusted_root.sh
+```
+
+Both scripts use `.sigstore-trust/trusted_root.json` under `CHECKOUT_DIRECTORY` by default. To override that
+location, set `TRUSTED_ROOT_DIRECTORY` to the same absolute directory in both tasks. Keep it outside
+`scripts/`, `public_key/`, and `tmp/`, which the download scripts replace or remove.
+
+The refresh container uses host networking to reach Sigstore's TUF repository. It has no host mounts and receives no
+release files. A failed refresh keeps the previous trusted root and exits with an error so the scheduler can report it.
+The downloader verifies the release bundle offline using that root and the project's existing public key.
+Container-image verification still uses the configured Docker network to contact the registry.
+
 ## Setup
 
 The tooling and the tasks of this repository are defined in [`mise.toml`](mise.toml); the tools are locked with their

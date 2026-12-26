@@ -63,6 +63,13 @@ if [[ -f .deployed-release ]]; then
   fi
 fi
 
+TRUSTED_ROOT_DIRECTORY="${TRUSTED_ROOT_DIRECTORY:-$(pwd)/.sigstore-trust}"
+TRUSTED_ROOT_FILE="${TRUSTED_ROOT_DIRECTORY}/trusted_root.json"
+if [[ ! -s "${TRUSTED_ROOT_FILE}" ]]; then
+  echo "Sigstore trusted root not found or empty: ${TRUSTED_ROOT_FILE}. Run refresh_sigstore_trusted_root.sh first." >&2
+  exit 1
+fi
+
 echo "Download release ${TAG} of ${RELEASE_REPOSITORY}"
 RELEASE_DIRECTORY="$(pwd)/tmp"
 rm -rf "${RELEASE_DIRECTORY}"
@@ -78,8 +85,15 @@ docker run \
   --security-opt=no-new-privileges \
   --cap-drop all \
   --volume "${PUBLIC_KEY_DIRECTORY}":/public_key:ro \
+  --network none \
+  --volume "${TRUSTED_ROOT_FILE}":/trusted_root.json:ro \
   --volume "${RELEASE_DIRECTORY}":/release:ro \
-  "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify-blob --key /public_key/cosign.pub --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS
+  "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify-blob \
+  --offline \
+  --key /public_key/cosign.pub \
+  --trusted-root /trusted_root.json \
+  --bundle /release/SHA256SUMS.sigstore.json \
+  /release/SHA256SUMS
 
 echo "Check the checksums of RELEASE and ${DOCKER_COMPOSE_FILE}"
 CHECKSUMS=$(grep -E -x "[0-9a-f]{64}  (RELEASE|docker-compose\.${RELEASE_TARGET}\.yaml)" "${RELEASE_DIRECTORY}/SHA256SUMS" || true)
