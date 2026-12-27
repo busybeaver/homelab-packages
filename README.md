@@ -92,6 +92,18 @@ The upstream Synology hook defaults to HTTP when no scheme is configured. `ACME_
 one-time Synology deploy option for bootstrapping with a self-signed certificate. The pinned upstream Fritz!Box
 hook disables endpoint certificate validation internally, including when invoked during renewal.
 
+### Restore internal PostgreSQL connectivity on DSM
+
+If DSM's forwarding firewall blocks traffic between containers on `homelab-services_postgres_internal`, run
+[`reconcile_postgres_firewall.sh`](scripts/reconcile_postgres_firewall.sh) as root. The helper resolves the current
+Linux bridge and subnet for that internal Docker network and adds a `FORWARD_FIREWALL` rule for TCP port 5432 that
+matches only traffic entering and leaving on that bridge within its subnet.
+
+Create a root DSM Task Scheduler user-defined task running `/bin/bash /absolute/path/to/scripts/reconcile_postgres_firewall.sh`.
+Schedule it to repeat throughout the day so it reapplies the rule after DSM restarts or reloads the firewall.
+The script does nothing when the rule is already present. To remove the rule, disable the task and run the same
+command with `remove` appended. Install and refresh the helper through the signed maintenance-script updater.
+
 ### Install Doppler or adjust DSM host configuration
 
 - `doppler_init.sh` installs the pinned Doppler CLI in `/usr/local/bin` on Linux x86-64 or ARM64.
