@@ -6,7 +6,7 @@ if [[ "${DEBUG_SCRIPT:-}" == [Tt][Rr][Uu][Ee] ]]; then
 fi
 
 # renovate: datasource=github-releases depName=DopplerHQ/cli versioning=loose
-DOPPLER_VERSION="3.68.0"
+DOPPLER_VERSION="3.77.1"
 DOPPLER_KEY_FINGERPRINT=B70BD7FCA460C4A3D0EEB965D3D593D50EE79DEC
 
 die() {
