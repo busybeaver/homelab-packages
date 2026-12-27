@@ -67,7 +67,14 @@ release() {
   local dir="${work}/server/$1"
   mkdir -p "${dir}"
   printf '%s\n' "$1" >"${dir}/RELEASE"
-  printf 'services:\n  own:\n    image: ghcr.io/busybeaver/homelab-packages/node-red:latest@sha256:%064d\n  other:\n    image: docker.io/library/postgres:18@sha256:%064d\n# release %s\n' 1 2 "$1" >"${dir}/docker-compose.homelab.yaml"
+  printf 'services:\n  own:\n    image: ghcr.io/busybeaver/homelab-packages/node-red:latest@sha256:%064d\n  other:\n    image: docker.io/library/postgres:18@sha256:%064d\n' 1 2 >"${dir}/docker-compose.homelab.yaml"
+  cat >>"${dir}/docker-compose.homelab.yaml" <<'YAML'
+  own_tag:
+    image: ghcr.io/busybeaver/homelab-packages/node-red:stable
+  own_digest:
+    image: ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+YAML
+  printf '# release %s\n' "$1" >>"${dir}/docker-compose.homelab.yaml"
   printf 'services: {}\n' >"${dir}/docker-compose.cloud-a.yaml"
   (cd "${dir}" && sha256sum RELEASE docker-compose.cloud-a.yaml docker-compose.homelab.yaml >SHA256SUMS)
   printf '{}\n' >"${dir}/SHA256SUMS.sigstore.json"
@@ -108,8 +115,13 @@ assert "downloads the target from the resolved tag" called "curl https://github.
 assert "verifies the SHA256SUMS bundle with the local key and trusted root" called "verify-blob --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS"
 assert "disables networking for bundle verification and mounts the root read-only" called "--network none --volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro --volume ${work}/deploy/tmp:/release:ro"
 assert "mounts the local public key directory" called "--volume ${work}/deploy/public_key:/public_key:ro"
-assert "verifies own images with the homelab-packages annotation" called "--annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
-assert "does not verify foreign images" bash -c "! grep -F 'verify --key' '${work}/calls' | grep -qF 'postgres'"
+assert "mounts the local trusted root read-only for image verification" called "--volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro bitnami/cosign:"
+assert "verifies own images with the local root and repository annotation" called "verify --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
+assert "checks a tagged digest using the digest alone" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:$(printf '%064d' 1)"
+assert "checks a tag-only reference as specified" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red:stable"
+assert "checks a digest-only reference as specified" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+assert "does not inspect the original tagged digest" bash -c "! grep -qF 'docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red:latest@' '${work}/calls'"
+assert "does not verify foreign images" bash -c "! grep -F 'verify --offline --key' '${work}/calls' | grep -qF 'postgres'"
 assert "starts the stack with the release file" called "docker-compose --file docker-compose.homelab.yaml up --no-color --detach --remove-orphans"
 assert "removes the download directory" [ ! -e "${work}/deploy/tmp" ]
 

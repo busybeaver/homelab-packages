@@ -129,9 +129,20 @@ for DOCKER_COMPOSE_IMAGE in ${DOCKER_COMPOSE_IMAGES}; do
       --security-opt=no-new-privileges \
       --cap-drop all \
       --volume "${PUBLIC_KEY_DIRECTORY}":/public_key:ro \
-      "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify --key /public_key/cosign.pub --annotations "repo=${IMAGE_SIGNATURE_REPOSITORY}" --output text "${DOCKER_COMPOSE_IMAGE}"
-    echo "Check if the image is available and accessible on remote registry: ${DOCKER_COMPOSE_IMAGE}"
-    docker manifest inspect "${DOCKER_COMPOSE_IMAGE}" >/dev/null
+      --volume "${TRUSTED_ROOT_FILE}":/trusted_root.json:ro \
+      "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify \
+      --offline \
+      --key /public_key/cosign.pub \
+      --trusted-root /trusted_root.json \
+      --annotations "repo=${IMAGE_SIGNATURE_REPOSITORY}" \
+      --output text "${DOCKER_COMPOSE_IMAGE}"
+    MANIFEST_REFERENCE="${DOCKER_COMPOSE_IMAGE}"
+    if [[ "${MANIFEST_REFERENCE}" == *:*@* ]]; then
+      IMAGE_WITH_TAG="${MANIFEST_REFERENCE%@*}"
+      MANIFEST_REFERENCE="${IMAGE_WITH_TAG%:*}@${MANIFEST_REFERENCE##*@}"
+    fi
+    echo "Check if the image is available and accessible on remote registry: ${MANIFEST_REFERENCE}"
+    docker manifest inspect "${MANIFEST_REFERENCE}" >/dev/null
   else
     echo "Skipping signature and image availability check for image: ${DOCKER_COMPOSE_IMAGE}"
   fi
