@@ -108,8 +108,10 @@ assert "downloads the target from the resolved tag" called "curl https://github.
 assert "verifies the SHA256SUMS bundle with the local key and trusted root" called "verify-blob --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS"
 assert "disables networking for bundle verification and mounts the root read-only" called "--network none --volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro --volume ${work}/deploy/tmp:/release:ro"
 assert "mounts the local public key directory" called "--volume ${work}/deploy/public_key:/public_key:ro"
-assert "verifies own images with the homelab-packages annotation" called "--annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
-assert "does not verify foreign images" bash -c "! grep -F 'verify --key' '${work}/calls' | grep -qF 'postgres'"
+assert "mounts the local trusted root read-only for image verification" called "--volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro bitnami/cosign:"
+assert "verifies own images with the local root and repository annotation" called "verify --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
+assert "checks image availability on the registry" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red"
+assert "does not verify foreign images" bash -c "! grep -F 'verify --offline --key' '${work}/calls' | grep -qF 'postgres'"
 assert "starts the stack with the release file" called "docker-compose --file docker-compose.homelab.yaml up --no-color --detach --remove-orphans"
 assert "removes the download directory" [ ! -e "${work}/deploy/tmp" ]
 
