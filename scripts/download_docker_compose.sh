@@ -122,6 +122,7 @@ cosign=(docker run --rm --security-opt=no-new-privileges --cap-drop all
   --volume "${stage}/trusted_root.json:/trusted_root.json:ro")
 cosign_image="ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}"
 verify_options=(--offline --key /cosign.pub --trusted-root /trusted_root.json)
+image_network=${COSIGN_IMAGE_NETWORK:-bridge}
 "${cosign[@]}" --network none \
   --volume "${stage}/SHA256SUMS:/SHA256SUMS:ro" \
   --volume "${stage}/SHA256SUMS.sigstore.json:/SHA256SUMS.sigstore.json:ro" \
@@ -149,7 +150,7 @@ while IFS= read -r image; do
     name=${BASH_REMATCH[1]}
     reference="${name%:*}@${image##*@}"
     printf 'Verifying image %s\n' "${reference}"
-    "${cosign[@]}" "${cosign_image}" verify "${verify_options[@]}" \
+    "${cosign[@]}" --network "${image_network}" "${cosign_image}" verify "${verify_options[@]}" \
       --annotations repo=busybeaver/homelab-packages --output text "${reference}"
     docker manifest inspect "${reference}" >/dev/null
     ;;
