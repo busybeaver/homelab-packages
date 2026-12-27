@@ -104,6 +104,10 @@ Schedule it to repeat throughout the day so it reapplies the rule after DSM rest
 The script does nothing when the rule is already present. To remove the rule, disable the task and run the same
 command with `remove` appended. Install and refresh the helper through the signed maintenance-script updater.
 
+If DSM also blocks Open WebUI from reaching LiteLLM, set `ALLOW_LITELLM_FORWARDING=TRUE` in the same task.
+This adds a separate same-bridge rule for TCP port 4000 within `homelab-services_ai_network`. Use the same
+setting when running `remove` to remove both rules.
+
 ### Install Doppler or adjust DSM host configuration
 
 - `doppler_init.sh` installs the pinned Doppler CLI in `/usr/local/bin` on Linux x86-64 or ARM64.
