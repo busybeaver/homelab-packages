@@ -15,8 +15,8 @@ echo "download_docker_compose.sh script started at $(date)"
 # renovate: datasource=docker depName=mikefarah/yq versioning=docker
 YQ_IMAGE_VERSION=4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
 
-# renovate: datasource=docker depName=bitnami/cosign versioning=docker
-COSIGN_IMAGE_VERSION=2.5.3@sha256:6c6622712d59631750c8c4f2ca008ffd766ba7b3553c174d155abcf80217311b
+# renovate: datasource=docker depName=ghcr.io/sigstore/cosign/cosign versioning=docker
+COSIGN_IMAGE_VERSION=v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
 
 # deploys the latest signed release of docker-compose.<target>.yaml (see the services repository README)
 RELEASE_REPOSITORY="${RELEASE_REPOSITORY:-busybeaver-homelab/services}"
@@ -88,7 +88,7 @@ docker run \
   --network none \
   --volume "${TRUSTED_ROOT_FILE}":/trusted_root.json:ro \
   --volume "${RELEASE_DIRECTORY}":/release:ro \
-  "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify-blob \
+  "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify-blob \
   --offline \
   --key /public_key/cosign.pub \
   --trusted-root /trusted_root.json \
@@ -129,7 +129,7 @@ for DOCKER_COMPOSE_IMAGE in ${DOCKER_COMPOSE_IMAGES}; do
       --security-opt=no-new-privileges \
       --cap-drop all \
       --volume "${PUBLIC_KEY_DIRECTORY}":/public_key:ro \
-      "bitnami/cosign:${COSIGN_IMAGE_VERSION}" verify --key /public_key/cosign.pub --annotations "repo=${IMAGE_SIGNATURE_REPOSITORY}" --output text "${DOCKER_COMPOSE_IMAGE}"
+      "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify --key /public_key/cosign.pub --annotations "repo=${IMAGE_SIGNATURE_REPOSITORY}" --output text "${DOCKER_COMPOSE_IMAGE}"
     echo "Check if the image is available and accessible on remote registry: ${DOCKER_COMPOSE_IMAGE}"
     docker manifest inspect "${DOCKER_COMPOSE_IMAGE}" >/dev/null
   else

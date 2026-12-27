@@ -4,7 +4,7 @@
     ":docker",
     "docker:pinDigests",
     "docker:enableMajor",
-    "regexManagers:dockerfileVersions",
+    "customManagers:dockerfileVersions",
   ],
   // supply-chain cooldown: an update waits until its release is 3 days old; with "strict" internal checks, Renovate
   // creates no branch (and no CI run with the new dependency) before that; the shared preset sets the age per update
@@ -16,24 +16,33 @@
   "rollbackPrs": false,
   "pip_requirements": {
     // https://docs.renovatebot.com/python/#alternative-file-names
-    "fileMatch": [
-      "^\\.github/workflows/.+\\.pip$",
+    "managerFilePatterns": [
+      "/^\\.github/workflows/.+\\.pip$/",
     ]
   },
-  "regexManagers": [
+  "customManagers": [
     {
       // adopted from:
       // https://github.com/renovatebot/renovate/blob/main/lib/config/presets/internal/regex-managers.ts
       // https://docs.renovatebot.com/presets-regexManagers/#regexmanagersdockerfileversions
       // https://docs.renovatebot.com/modules/manager/regex/
-      description: "Update '_VERSION' variables in shell scripts.",
-      "fileMatch": [
-        "^scripts/.+\\.sh$",
+      "customType": "regex",
+      "description": "Update digest-pinned '_VERSION' variables in shell scripts.",
+      "managerFilePatterns": [
+        "scripts/**/*.sh",
       ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+?) depName=(?<depName>[^\\s]+?)(?: (lookupName|packageName)=(?<packageName>[^\\s]+?))?(?: versioning=(?<versioning>[a-z-0-9]+?))?\\s.+?_VERSION=\"?(?<currentValue>.+?)@(?<currentDigest>sha256:[a-f0-9]+)\"?\\s"
       ]
-    }
+    },
+    {
+      "customType": "regex",
+      "description": "Update quoted GitHub release versions in shell scripts.",
+      "managerFilePatterns": ["scripts/**/*.sh"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>[^\\s]+) versioning=(?<versioning>[^\\s]+)[ \\t]*\\r?\\n[A-Z_][A-Z0-9_]*_VERSION=\"(?<currentValue>[^\"\\r\\n]+)\""
+      ]
+    },
   ],
     "packageRules": [
     {
@@ -48,8 +57,8 @@
       "matchDatasources": [
         "docker"
       ],
-      "matchPackagePrefixes": [
-        "caddy"
+      "matchPackageNames": [
+        "caddy{/,}**"
       ]
     },
   ],
