@@ -115,7 +115,7 @@ assert "downloads the target from the resolved tag" called "curl https://github.
 assert "verifies the SHA256SUMS bundle with the local key and trusted root" called "verify-blob --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS"
 assert "disables networking for bundle verification and mounts the root read-only" called "--network none --volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro --volume ${work}/deploy/tmp:/release:ro"
 assert "mounts the local public key directory" called "--volume ${work}/deploy/public_key:/public_key:ro"
-assert "mounts the local trusted root read-only for image verification" called "--volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro bitnami/cosign:"
+assert "mounts the local trusted root read-only for image verification" called "--volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro ghcr.io/sigstore/cosign/cosign@sha256:"
 assert "verifies own images with the local root and repository annotation" called "verify --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
 assert "checks a tagged digest using the digest alone" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:$(printf '%064d' 1)"
 assert "checks a tag-only reference as specified" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red:stable"
