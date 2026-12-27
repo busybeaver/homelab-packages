@@ -58,7 +58,7 @@ jobs:
 
       - name: Mise - Install Tools
         id: mise_install
-        uses: jdx/mise-action@v5.6.2
+        uses: jdx/mise-action@v5.7.0
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: aqua:rhysd/actionlint aqua:zizmorcore/zizmor aqua:koalaman/shellcheck aqua:mvdan/sh aqua:jqlang/jq
