@@ -1,65 +1,109 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IFS=$'\n\t'
 
-LC_ALL=C
-
-shopt -s nocasematch
-if [[ "${DEBUG_SCRIPT:-}" == "TRUE" ]]; then
+if [[ "${DEBUG_SCRIPT:-}" == [Tt][Rr][Uu][Ee] ]]; then
   set -x
 fi
-shopt -u nocasematch
 
-echo "download_scripts.sh script started at $(date)"
+export LC_ALL=C
 
 # renovate: datasource=docker depName=ghcr.io/sigstore/cosign/cosign versioning=docker
 COSIGN_IMAGE_VERSION=v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
 
-cd "${CHECKOUT_DIRECTORY:-.}" || exit 1
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
 
-rm -rf ./tmp
-git clone --branch main --single-branch --depth 1 --filter=blob:limit=1m "https://github.com/busybeaver/${GIT_REPOSITORY:-homelab-packages}.git" ./tmp
-cd ./tmp || exit 1
+CDPATH='' cd -P -- "${CHECKOUT_DIRECTORY:-.}"
+repository=${GIT_REPOSITORY:-homelab-packages}
+[[ "${repository}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || die "Invalid repository name: ${repository}"
 
-if [[ "${SKIP_VERIFICATION:-}" != "TRUE" ]]; then
-  # The detached .sig files contain no Rekor proof. Verify them offline with the public key.
-  echo "Verify the public sign key: public_key/cosign.pub"
-  docker run \
-    --rm \
-    --interactive \
-    --security-opt=no-new-privileges \
-    --cap-drop all \
-    --network none \
-    --volume "${PUBLIC_KEY_DIRECTORY:-$(pwd)/public_key}":/public_key:ro \
-    "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify-blob \
-    --rekor-threshold=0 --key /public_key/cosign.pub --signature /public_key/cosign.pub.sig /public_key/cosign.pub
+destination=${SCRIPTS_DIRECTORY:-scripts}
+[[ "${destination}" = /* ]] || destination="${PWD}/${destination}"
+case "${destination%/}" in
+*/. | */.. | '') die "Select a dedicated script directory" ;;
+esac
+destination_name=$(basename -- "${destination}")
+[[ "${destination_name}" != / ]] || die "Select a dedicated script directory"
+destination_parent=$(CDPATH='' cd -- "$(dirname -- "${destination}")" && pwd -P)
+destination="${destination_parent%/}/${destination_name}"
+[[ ! -L "${destination}" && (! -e "${destination}" || -d "${destination}") ]] ||
+  die "Script destination must be a directory: ${destination}"
+[[ "${PWD}" != "${destination}" && "${PWD}" != "${destination}/"* ]] ||
+  die "Select a dedicated script directory"
 
-  echo "Verify the checksum file: scripts/scripts.sha256"
-  docker run \
-    --rm \
-    --interactive \
-    --security-opt=no-new-privileges \
-    --cap-drop all \
-    --network none \
-    --volume "${PUBLIC_KEY_DIRECTORY:-$(pwd)/public_key}":/public_key:ro \
-    --volume "${SCRIPTS_DIRECTORY:-$(pwd)/scripts}":/scripts:ro \
-    "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify-blob \
-    --rekor-threshold=0 --key /public_key/cosign.pub --signature /scripts/scripts.sha256.sig /scripts/scripts.sha256
+key_directory=${PUBLIC_KEY_DIRECTORY:-${PWD}/public_key}
+if [[ "${SKIP_VERIFICATION:-}" != TRUE ]]; then
+  [[ -s "${key_directory}/cosign.pub" ]] ||
+    die "Trusted Cosign key missing: ${key_directory}/cosign.pub. Provision it before updating."
+fi
+if [[ -d "${key_directory}" ]]; then
+  key_directory=$(CDPATH='' cd -- "${key_directory}" && pwd -P)
+fi
+case "${key_directory}/" in
+"${destination}/"*) die "Keep the trusted public key outside the script destination" ;;
+esac
 
-  echo "Check the script checksums"
-  (cd ./scripts && sha256sum -c scripts.sha256)
+lock="${destination}.update-lock"
+mkdir -- "${lock}" || die "Cannot acquire update lock: ${lock}"
+stage=
+cleanup() {
+  local status=$?
+  if [[ -n "${stage}" ]]; then
+    if [[ -d "${stage}/previous" && ! -e "${destination}" ]]; then
+      if ! mv -- "${stage}/previous" "${destination}"; then
+        printf 'Restore the previous scripts from %s/previous before removing %s\n' "${stage}" "${lock}" >&2
+        return 1
+      fi
+    fi
+    rm -rf -- "${stage}"
+  fi
+  rmdir -- "${lock}"
+  return "${status}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+stage=$(mktemp -d "${destination_parent}/.scripts-update.XXXXXXXX")
 
-  echo "Verification finished and succeeded"
+# Fetch only the scripts subtree. Checkout does not run code from the repository.
+git -c transfer.fsckObjects=true clone --branch main --single-branch --depth 1 --filter=blob:none --no-checkout \
+  "https://github.com/busybeaver/${repository}.git" "${stage}/checkout"
+git -C "${stage}/checkout" checkout HEAD -- scripts/
+source_dir="${stage}/checkout/scripts"
+[[ -d "${source_dir}" && ! -L "${source_dir}" ]] || die "The checkout has no scripts directory"
+[[ -f "${source_dir}/scripts.sha256" && ! -L "${source_dir}/scripts.sha256" ]] || die "Missing checksum manifest"
+[[ -f "${source_dir}/scripts.sha256.sig" && ! -L "${source_dir}/scripts.sha256.sig" ]] || die "Missing signature"
+
+if [[ "${SKIP_VERIFICATION:-}" == TRUE ]]; then
+  printf 'WARNING: Signature verification explicitly disabled\n' >&2
 else
-  echo "SKIPPED Verification. Use with caution!"
+  cp -- "${key_directory}/cosign.pub" "${stage}/cosign.pub"
+  chmod 0644 "${stage}/cosign.pub" "${source_dir}/scripts.sha256" "${source_dir}/scripts.sha256.sig"
+  docker run --rm --security-opt=no-new-privileges --cap-drop all --network none \
+    --volume "${stage}/cosign.pub:/cosign.pub:ro" \
+    --volume "${source_dir}/scripts.sha256:/scripts.sha256:ro" \
+    --volume "${source_dir}/scripts.sha256.sig:/scripts.sha256.sig:ro" \
+    "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify-blob \
+    --rekor-threshold=0 --key /cosign.pub --signature /scripts.sha256.sig /scripts.sha256
 fi
 
-echo "Replacing old script files"
-cd .. || exit 1
-rm -rf ./scripts
-mv ./tmp/scripts ./scripts
-rm -rf ./public_key
-mv ./tmp/public_key ./public_key
-rm -rf ./tmp
+mkdir -- "${stage}/verified"
+# Accept the manifest format generated by Scripts CI. Copy exactly the files it names.
+record_pattern='^[0-9a-f]{64}  \./([a-zA-Z0-9_-]+\.sh)$'
+while IFS= read -r record || [[ -n "${record}" ]]; do
+  [[ "${record}" =~ ${record_pattern} ]] || die "Invalid script checksum entry"
+  name=${BASH_REMATCH[1]}
+  [[ -f "${source_dir}/${name}" && ! -L "${source_dir}/${name}" ]] || die "Invalid script file: ${name}"
+  [[ ! -e "${stage}/verified/${name}" ]] || die "Duplicate checksum entry: ${name}"
+  cp -p -- "${source_dir}/${name}" "${stage}/verified/${name}"
+done <"${source_dir}/scripts.sha256"
+cp -- "${source_dir}/scripts.sha256" "${source_dir}/scripts.sha256.sig" "${stage}/verified/"
+(cd -- "${stage}/verified" && sha256sum -c scripts.sha256)
 
-echo "download_scripts.sh script finished successfully at $(date)"
+if [[ -d "${destination}" ]]; then
+  mv -- "${destination}" "${stage}/previous"
+fi
+mv -- "${stage}/verified" "${destination}"
+printf 'Updated scripts in %s\n' "${destination}"

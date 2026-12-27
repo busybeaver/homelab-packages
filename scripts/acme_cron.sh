@@ -1,23 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IFS=$'\n\t'
 
-LC_ALL=C
+script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+config=${HOMELAB_PACKAGES_CONFIG_FOLDER:-${HOME}/homelab-packages-config}
+config=${config/#\~\//"${HOME}/"}
+export ACME_HOME="${config}/acme.sh"
 
-shopt -s nocasematch
-if [[ "${DEBUG_SCRIPT:-}" == "TRUE" ]]; then
-  set -x
+if [[ -z "${GLOBAL_ENV_FILE:-}" && -r "${config}/env_files/cf.env" ]]; then
+  export GLOBAL_ENV_FILE="${config}/env_files/cf.env"
 fi
-shopt -u nocasematch
 
-echo "acme_cron.sh script started at $(date)"
-
-HOMELAB_PACKAGES_CONFIG="${HOMELAB_PACKAGES_CONFIG_FOLDER:-~/homelab-packages-config}"
-
-# general setup
-export ACME_HOME="${HOMELAB_PACKAGES_CONFIG}/acme.sh"
-
-# refresh all certificates
-bash scripts/acme_run.sh --cron --insecure
-
-echo "acme_cron.sh script finished successfully at $(date)"
+exec bash "${script_dir}/acme_run.sh" --cron

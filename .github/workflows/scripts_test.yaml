@@ -56,3 +56,6 @@ jobs:
       - name: Test - download_docker_compose.sh
         id: test_download_docker_compose
         run: bash tests/download_docker_compose_test.sh
+
+      - name: Test - maintenance scripts
+        run: bash tests/maintenance_scripts_test.sh

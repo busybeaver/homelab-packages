@@ -33,27 +33,72 @@ Docker images are pushed/published to GitHub packages (the ghcr.io registry) wit
 
 ## Scripts
 
-Some scripts that automate frequently conducted tasks.
+### Update the maintenance scripts
 
-### Refresh Sigstore trust material on a NAS
+Run `bash /absolute/path/to/download_scripts.sh` with `CHECKOUT_DIRECTORY` set to the installation directory.
+Provision the project public key through a trusted channel at `CHECKOUT_DIRECTORY/public_key/cosign.pub` first.
+Set `PUBLIC_KEY_DIRECTORY` to use a different key directory and `SCRIPTS_DIRECTORY` to use a different installation directory.
+The updater needs Bash, Git, Docker and `sha256sum`. It verifies the signed manifest with the provisioned key and
+publishes the flat set of shell scripts listed in the manifest. Use a dedicated scripts directory and keep the key outside it.
+`SKIP_VERIFICATION=TRUE` is an explicit signature bypass. Checksums are still checked.
 
-Run [`refresh_sigstore_trusted_root.sh`](scripts/refresh_sigstore_trusted_root.sh) once before using
-[`download_docker_compose.sh`](scripts/download_docker_compose.sh), then schedule it daily as the deployment user. The task needs access to Docker and uses the digest-pinned Cosign image.
-In the NAS task scheduler, use absolute paths for the script and deployment directory:
+### Deploy a signed Compose release
+
+Set `CHECKOUT_DIRECTORY` to the deployment directory. Use a separate directory for each Compose project and put
+the project's `.env` file there. Provision the project public key as above, refresh Sigstore trust material once,
+and schedule the refresh daily as the deployment user.
 
 ```bash
 export CHECKOUT_DIRECTORY=/absolute/path/to/deployment
 bash /absolute/path/to/homelab-packages/scripts/refresh_sigstore_trusted_root.sh
+bash /absolute/path/to/homelab-packages/scripts/download_docker_compose.sh
 ```
 
-Both scripts use `.sigstore-trust/trusted_root.json` under `CHECKOUT_DIRECTORY` by default. To override that
-location, set `TRUSTED_ROOT_DIRECTORY` to the same absolute directory in both tasks. Keep it outside
-`scripts/`, `public_key/`, and `tmp/`, which the download scripts replace or remove.
+Set `TRUSTED_ROOT_DIRECTORY` to the same absolute directory in both tasks to override the default
+`.sigstore-trust` directory. The refresh uses host networking for Sigstore TUF. A failed refresh preserves the
+previous root. The release bundle is verified offline, and HomeLab image references must include a SHA-256 digest.
+Image verification and the availability check contact the registry.
 
-The refresh container uses host networking to reach Sigstore's TUF repository. It has no host mounts and receives no
-release files. A failed refresh keeps the previous trusted root and exits with an error so the scheduler can report it.
-The downloader verifies the release bundle offline using that root and the project's existing public key.
-Container-image verification still uses the configured Docker network to contact the registry.
+The downloader supports `docker-compose` and the `docker compose` plugin. `RELEASE_REPOSITORY` and
+`RELEASE_TARGET` select the signed release source and asset, defaulting to `busybeaver-homelab/services` and
+`homelab`. The default pair keeps its existing `.deployed-release` marker. Other pairs record their tags under
+`.deployed-releases/` and use the legacy marker as a rollback floor when migrating an existing Compose file. Set `SHOW_COMPOSE_LOGS=TRUE` to include recent container logs in scheduler output.
+
+If Compose reports a startup error, the script restores the previous YAML and leaves the release marker unadvanced.
+Inspect the running stack after a failure because Compose can make partial runtime changes before returning an error.
+If an interrupted job leaves a lock directory behind, first confirm the job has exited and recover any staged files
+named by the error before removing the lock.
+
+### Issue and renew certificates
+
+Run `acme_init.sh` with `ROOT_DOMAIN` and one or more service flags set to `TRUE`.
+The flags are `INIT_SYNOLOGY`, `INIT_FRITZ_BOX`, `INIT_ADGUARD`, `INIT_UPTIME_KUMA`, `INIT_HOMEBRIDGE`,
+`INIT_N8N`, and `INIT_NODE_RED`. The default config location is `$HOME/homelab-packages-config`.
+Override it with `HOMELAB_PACKAGES_CONFIG_FOLDER`. Set `VOLUME_BASE_DIRECTORY` to the same absolute service
+data directory for initialization and the scheduled `acme_cron.sh` task.
+
+Keep Cloudflare credentials in `env_files/cf.env` under the config directory. Initialization also loads the
+selected service's env file, such as `env_files/syno.env` or `env_files/adguard.env`. Each local certificate
+deployment needs the service user and `DOCKER_USER_GROUP`. Rerun initialization for AdGuard, Uptime Kuma, and
+Node-RED to replace previously saved certificate-copy hooks. Pass additional issue options as script arguments to
+preserve quoted values. The legacy `ADDITIONAL_ARGUMENTS` variable splits on whitespace.
+
+The renewal wrapper leaves TLS verification enabled. For Synology deployments over HTTPS, set
+`SYNO_SCHEME=https`, the HTTPS port, and a hostname that matches the certificate in `env_files/syno.env`.
+The upstream Synology hook defaults to HTTP when no scheme is configured. `ACME_DEPLOY_INSECURE=TRUE` is a
+one-time Synology deploy option for bootstrapping with a self-signed certificate. The pinned upstream Fritz!Box
+hook disables endpoint certificate validation internally, including when invoked during renewal.
+
+### Install Doppler or adjust DSM host configuration
+
+- `doppler_init.sh` installs the pinned Doppler CLI in `/usr/local/bin` on Linux x86-64 or ARM64.
+  It requires GnuPG and verifies the downloaded archive against Doppler's pinned signing key before extracting it.
+- `free_port.sh` changes the default DSM nginx ports to `HTTP_PORT` and `HTTPS_PORT`, which default to 81 and 444.
+  Run it as root on DSM. Keep a separate template backup before the first run. Automatic backups default to
+  `/volume1/apps/free_ports/backup`, which should be controlled by the administrator. Optional retention with
+  `DELETE_OLD_BACKUPS=true` applies to the script's new `nginx-*` backup directories.
+- `update_docker_socks.sh` sets the group of `/var/run/docker.sock` to the existing `docker-sock-users` group.
+  Membership grants control of the Docker host. The script preserves the socket mode.
 
 ## Setup
 
