@@ -131,7 +131,7 @@ assert "verifies the SHA256SUMS bundle with the local key and trusted root" call
 assert "disables networking for bundle verification" called "--network none --volume ${work}/deploy/.compose-release."
 assert "mounts the root read-only" called "/trusted_root.json:/trusted_root.json:ro"
 assert "mounts the local public key read-only" called "/cosign.pub:/cosign.pub:ro"
-assert "mounts the local trusted root read-only for image verification" called "/trusted_root.json:/trusted_root.json:ro ghcr.io/sigstore/cosign/cosign@sha256:"
+assert "mounts the local trusted root read-only for image verification" called "/trusted_root.json:/trusted_root.json:ro --network bridge ghcr.io/sigstore/cosign/cosign@sha256:"
 assert "verifies own images with the local root and repository annotation" called "verify --offline --key /cosign.pub --trusted-root /trusted_root.json --annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
 assert "checks a tagged digest using the digest alone" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:$(printf '%064d' 1)"
 assert "inspects each repeated image reference only once" test "$(grep -cF "manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbb" "${work}/calls")" -eq 1
@@ -140,6 +140,13 @@ assert "does not inspect the original tagged digest" bash -c "! grep -qF 'docker
 assert "does not verify foreign images" bash -c "! grep -F 'verify --offline --key' '${work}/calls' | grep -qF 'postgres'"
 assert "starts the stack with the release file" called "docker-compose --file docker-compose.homelab.yaml up --no-color --detach --remove-orphans"
 assert "removes the download directory and lock" clean
+
+deploy_dir
+release v2026.01.02-1
+run_script STUB_LATEST_TAG=v2026.01.02-1 COSIGN_IMAGE_NETWORK=host
+assert "allows host networking for registry image verification" [ "${status}" -eq 0 ]
+assert "runs the image verifier on the selected network" called "--network host ghcr.io/sigstore/cosign/cosign@sha256:"
+assert "keeps release bundle verification isolated with host networking enabled" called "--network none --volume ${work}/deploy/.compose-release."
 
 deploy_dir
 release v2026.01.01-1

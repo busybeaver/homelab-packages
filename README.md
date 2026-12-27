@@ -57,7 +57,10 @@ bash /absolute/path/to/homelab-packages/scripts/download_docker_compose.sh
 Set `TRUSTED_ROOT_DIRECTORY` to the same absolute directory in both tasks to override the default
 `.sigstore-trust` directory. The refresh uses host networking for Sigstore TUF. A failed refresh preserves the
 previous root. The release bundle is verified offline, and HomeLab image references must include a SHA-256 digest.
-Image verification and the availability check contact the registry.
+Image verification and the availability check contact the registry. The image verifier uses Docker’s bridge network
+by default. Set `COSIGN_IMAGE_NETWORK=host` in the deployment task if bridge networking cannot reach the registry.
+The image verifier then shares the NAS network, including access to host-local services. Release bundle verification
+still runs with `--network none`.
 
 The downloader supports `docker-compose` and the `docker compose` plugin. `RELEASE_REPOSITORY` and
 `RELEASE_TARGET` select the signed release source and asset, defaulting to `busybeaver-homelab/services` and
