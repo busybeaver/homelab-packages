@@ -270,7 +270,7 @@ jobs:
       - name: Goss - Setup
         id: goss_setup
         # installs goss and dcgoss with the versions and checksums of mise.lock
-        uses: jdx/mise-action@v5.6.2
+        uses: jdx/mise-action@v5.7.0
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: aqua:goss-org/goss github:goss-org/goss
