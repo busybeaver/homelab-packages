@@ -15,7 +15,8 @@ operation=${1:-apply}
 case "$operation" in
 apply | remove) ;;
 *)
-  printf 'Usage: %s [apply|remove]\n' "$0" >&2; exit 2
+  printf 'Usage: %s [apply|remove]\n' "$0" >&2
+  exit 2
   ;;
 esac
 
