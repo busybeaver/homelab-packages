@@ -47,8 +47,7 @@ if [[ ! $bridge =~ ^[a-zA-Z0-9_.-]+$ || ! -d /sys/class/net/$bridge/bridge ]]; t
 fi
 
 rule=(-i "$bridge" -o "$bridge" -s "$subnet" -d "$subnet"
-  -p tcp --dport 5432 -m state --state NEW
-  -m comment --comment homelab-postgres-internal -j ACCEPT)
+  -p tcp --dport 5432 -m state --state NEW -j ACCEPT)
 
 iptables -w 5 -S "$chain" >/dev/null
 if iptables -w 5 -C "$chain" "${rule[@]}" 2>/dev/null; then
