@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Tests scripts/download_docker_compose.sh with stubbed curl, docker, docker-compose and sleep.
+# Tests scripts/download_docker_compose.sh with stubbed curl, docker and Docker Compose.
 set -euo pipefail
 
 script="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/scripts/download_docker_compose.sh"
 work="$(mktemp -d)"
+work="$(cd -- "${work}" && pwd -P)"
 trap 'rm -rf -- "${work}"' EXIT
 tests=0
 failures=0
@@ -32,7 +33,7 @@ while [[ "$#" -gt 0 ]]; do
   case "$1" in
     -o | --output) out="$2"; shift 2 ;;
     -w | --write-out) write="$2"; shift 2 ;;
-    --proto | --proto-redir | --max-time) shift 2 ;;
+    --proto | --proto-redir | --connect-timeout | --max-time | --retry) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
@@ -46,20 +47,28 @@ file="${STUB_SERVER}/${url#*/releases/download/}"
 [[ -f "${file}" ]] || exit 22
 cp "${file}" "${out}"
 EOF
-# docker: cosign verify-blob, cosign verify (images), yq (image list) and manifest inspect
+# docker: Cosign and manifest inspection
 cat >"${work}/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $*" >>"${STUB_CALLS}"
 case " $* " in
   *" verify-blob "*) exit "${STUB_BLOB_STATUS:-0}" ;;
   *" verify "*) exit "${STUB_IMAGE_STATUS:-0}" ;;
-  *"mikefarah/yq"*) awk '$1 == "image:" {print $2}' ;;
   *" manifest inspect "*) exit 0 ;;
 esac
 EOF
-# shellcheck disable=SC2016 # expanded by the stub, not here
-printf '#!/usr/bin/env bash\necho "docker-compose $*" >>"${STUB_CALLS}"\n' >"${work}/bin/docker-compose"
-printf '#!/usr/bin/env bash\nexit 0\n' >"${work}/bin/sleep"
+cat >"${work}/bin/docker-compose" <<'EOF'
+#!/usr/bin/env bash
+echo "docker-compose $*" >>"${STUB_CALLS}"
+case " $* " in
+  *" config --images "*)
+    [[ "${STUB_CONFIG_STATUS:-0}" == 0 ]] || exit "${STUB_CONFIG_STATUS}"
+    while [[ "$1" != --file ]]; do shift; done
+    awk '$1 == "image:" {print $2}' "$2"
+    ;;
+  *" up "*) exit "${STUB_UP_STATUS:-0}" ;;
+esac
+EOF
 chmod +x "${work}/bin/"*
 
 # usage: release <tag> ; publishes a consistent release of target homelab under ${work}/server/<tag>/
@@ -69,8 +78,8 @@ release() {
   printf '%s\n' "$1" >"${dir}/RELEASE"
   printf 'services:\n  own:\n    image: ghcr.io/busybeaver/homelab-packages/node-red:latest@sha256:%064d\n  other:\n    image: docker.io/library/postgres:18@sha256:%064d\n' 1 2 >"${dir}/docker-compose.homelab.yaml"
   cat >>"${dir}/docker-compose.homelab.yaml" <<'YAML'
-  own_tag:
-    image: ghcr.io/busybeaver/homelab-packages/node-red:stable
+  own_duplicate:
+    image: ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   own_digest:
     image: ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 YAML
@@ -100,8 +109,14 @@ run_script() {
 called() { grep -qF -- "$1" "${work}/calls"; }
 deployed() { grep -qx "# release $1" "${work}/deploy/docker-compose.homelab.yaml" && grep -qx "$1" "${work}/deploy/.deployed-release"; }
 # the running stack stays untouched and nothing is started
-unchanged() { [[ "${status}" -ne 0 ]] && deployed v2026.01.01-1 && ! called "docker-compose --file" && [[ ! -e "${work}/deploy/tmp" ]]; }
+unchanged() { [[ "${status}" -ne 0 ]] && deployed v2026.01.01-1 && ! called " up --no-color" && clean; }
 failed_with() { unchanged && grep -qF -- "$1" "${work}/log"; }
+
+clean() (
+  shopt -s nullglob
+  local stage=("${work}/deploy/".compose-release.*)
+  [[ ! -e "${work}/deploy/.compose-deploy-lock" && ${#stage[@]} == 0 ]]
+)
 
 # --- tests ---
 deploy_dir
@@ -112,18 +127,19 @@ assert "replaces the compose file and records the release" deployed v2026.01.02-
 assert "keeps the previous compose file" grep -qx "# release v2026.01.01-1" "${work}/deploy/docker-compose.homelab.yaml.previous"
 assert "resolves the release from busybeaver-homelab/services" called "curl https://github.com/busybeaver-homelab/services/releases/latest"
 assert "downloads the target from the resolved tag" called "curl https://github.com/busybeaver-homelab/services/releases/download/v2026.01.02-1/docker-compose.homelab.yaml"
-assert "verifies the SHA256SUMS bundle with the local key and trusted root" called "verify-blob --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --bundle /release/SHA256SUMS.sigstore.json /release/SHA256SUMS"
-assert "disables networking for bundle verification and mounts the root read-only" called "--network none --volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro --volume ${work}/deploy/tmp:/release:ro"
-assert "mounts the local public key directory" called "--volume ${work}/deploy/public_key:/public_key:ro"
-assert "mounts the local trusted root read-only for image verification" called "--volume ${work}/deploy/.sigstore-trust/trusted_root.json:/trusted_root.json:ro ghcr.io/sigstore/cosign/cosign@sha256:"
-assert "verifies own images with the local root and repository annotation" called "verify --offline --key /public_key/cosign.pub --trusted-root /trusted_root.json --annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
+assert "verifies the SHA256SUMS bundle with the local key and trusted root" called "verify-blob --offline --key /cosign.pub --trusted-root /trusted_root.json --bundle /SHA256SUMS.sigstore.json /SHA256SUMS"
+assert "disables networking for bundle verification" called "--network none --volume ${work}/deploy/.compose-release."
+assert "mounts the root read-only" called "/trusted_root.json:/trusted_root.json:ro"
+assert "mounts the local public key read-only" called "/cosign.pub:/cosign.pub:ro"
+assert "mounts the local trusted root read-only for image verification" called "/trusted_root.json:/trusted_root.json:ro ghcr.io/sigstore/cosign/cosign@sha256:"
+assert "verifies own images with the local root and repository annotation" called "verify --offline --key /cosign.pub --trusted-root /trusted_root.json --annotations repo=busybeaver/homelab-packages --output text ghcr.io/busybeaver/homelab-packages/node-red"
 assert "checks a tagged digest using the digest alone" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:$(printf '%064d' 1)"
-assert "checks a tag-only reference as specified" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red:stable"
+assert "inspects each repeated image reference only once" test "$(grep -cF "manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbb" "${work}/calls")" -eq 1
 assert "checks a digest-only reference as specified" called "docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 assert "does not inspect the original tagged digest" bash -c "! grep -qF 'docker manifest inspect ghcr.io/busybeaver/homelab-packages/node-red:latest@' '${work}/calls'"
 assert "does not verify foreign images" bash -c "! grep -F 'verify --offline --key' '${work}/calls' | grep -qF 'postgres'"
 assert "starts the stack with the release file" called "docker-compose --file docker-compose.homelab.yaml up --no-color --detach --remove-orphans"
-assert "removes the download directory" [ ! -e "${work}/deploy/tmp" ]
+assert "removes the download directory and lock" clean
 
 deploy_dir
 release v2026.01.01-1
@@ -190,6 +206,70 @@ assert "first deployment without a recorded release succeeds" bash -c "[ ${statu
 deploy_dir
 run_script STUB_LATEST_TAG=v2026.01.02-1 RELEASE_TARGET=Bad
 assert "invalid target fails" failed_with "invalid release target"
+
+deploy_dir
+release v2026.01.02-1
+asset_dir="${work}/server/v2026.01.02-1"
+(cd "${asset_dir}" && sha256sum RELEASE RELEASE >SHA256SUMS)
+run_script STUB_LATEST_TAG=v2026.01.02-1
+assert "rejects a duplicated RELEASE checksum even if there are two manifest lines" failed_with "exactly once"
+
+deploy_dir
+release v2026.01.02-1
+asset_dir="${work}/server/v2026.01.02-1"
+printf '    image: ghcr.io/busybeaver/homelab-packages/node-red:stable\n' >>"${asset_dir}/docker-compose.homelab.yaml"
+(cd "${asset_dir}" && sha256sum RELEASE docker-compose.homelab.yaml >SHA256SUMS)
+run_script STUB_LATEST_TAG=v2026.01.02-1
+assert "rejects a mutable HomeLab image tag before deployment" failed_with "A digest is required"
+
+deploy_dir
+release v2026.01.02-1
+run_script STUB_LATEST_TAG=v2026.01.02-1 STUB_CONFIG_STATUS=1
+assert "Compose config errors leave the deployed stack untouched" unchanged
+
+deploy_dir
+release v2026.01.02-1
+printf 'older backup\n' >"${work}/deploy/docker-compose.homelab.yaml.previous"
+run_script STUB_LATEST_TAG=v2026.01.02-1 STUB_UP_STATUS=9
+assert "restores the original file and marker when up fails" deployed v2026.01.01-1
+assert "preserves the earlier backup when up fails" grep -qx "older backup" "${work}/deploy/docker-compose.homelab.yaml.previous"
+assert "reports deployment failure and clears its lock" bash -c "[ ${status} -eq 9 ] && ! test -e '${work}/deploy/.compose-deploy-lock'"
+
+deploy_dir
+release v2026.01.02-1
+rm "${work}/deploy/.deployed-release" "${work}/deploy/docker-compose.homelab.yaml"
+run_script STUB_LATEST_TAG=v2026.01.02-1 STUB_UP_STATUS=1
+assert "failed first deployment leaves no Compose file or release marker" bash -c "! test -e '${work}/deploy/.deployed-release' && ! test -e '${work}/deploy/docker-compose.homelab.yaml'"
+
+deploy_dir
+release v2026.01.01-1
+rm "${work}/deploy/docker-compose.homelab.yaml"
+run_script STUB_LATEST_TAG=v2026.01.01-1
+assert "recovers a missing Compose file even when the marker is current" deployed v2026.01.01-1
+
+deploy_dir
+release v2026.01.01-1
+mkdir "${work}/deploy/.compose-deploy-lock"
+run_script STUB_LATEST_TAG=v2026.01.01-1
+assert "overlapping runs fail before fetching the release" bash -c "[ ${status} -ne 0 ] && ! test -s '${work}/calls'"
+
+deploy_dir
+release v2026.01.01-1
+run_script STUB_LATEST_TAG=v2026.01.01-1 RELEASE_TARGET=cloud-a
+assert "keeps release markers per target" grep -qx v2026.01.01-1 "${work}/deploy/.deployed-releases/busybeaver-homelab/services/cloud-a"
+assert "leaves the default target intact" deployed v2026.01.01-1
+
+deploy_dir
+release v2025.12.31-9
+cp "${work}/deploy/docker-compose.homelab.yaml" "${work}/deploy/docker-compose.cloud-a.yaml"
+run_script STUB_LATEST_TAG=v2025.12.31-9 RELEASE_TARGET=cloud-a
+assert "preserves the rollback floor when migrating an existing custom target" failed_with "older than the deployed release"
+
+run_script STUB_LATEST_TAG=v2026.01.01-1 RELEASE_TARGET=cloud-a
+assert "checks a matching legacy tag before writing the scoped marker" failed_with "Downloading release v2026.01.01-1"
+release v2026.01.01-1
+run_script STUB_LATEST_TAG=v2026.01.01-1 RELEASE_TARGET=cloud-a
+assert "records a scoped marker after migrating the existing custom target" grep -qx v2026.01.01-1 "${work}/deploy/.deployed-releases/busybeaver-homelab/services/cloud-a"
 
 echo "${tests} tests, ${failures} failures"
 [[ "${failures}" -eq 0 ]]

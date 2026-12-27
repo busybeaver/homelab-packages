@@ -1,165 +1,176 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IFS=$'\n\t'
 
-LC_ALL=C
-
-shopt -s nocasematch
-if [[ "${DEBUG_SCRIPT:-}" == "TRUE" ]]; then
+if [[ "${DEBUG_SCRIPT:-}" == [Tt][Rr][Uu][Ee] ]]; then
   set -x
 fi
-shopt -u nocasematch
 
-echo "download_docker_compose.sh script started at $(date)"
-
-# renovate: datasource=docker depName=mikefarah/yq versioning=docker
-YQ_IMAGE_VERSION=4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
+export LC_ALL=C
 
 # renovate: datasource=docker depName=ghcr.io/sigstore/cosign/cosign versioning=docker
 COSIGN_IMAGE_VERSION=v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
 
-# deploys the latest signed release of docker-compose.<target>.yaml (see the services repository README)
-RELEASE_REPOSITORY="${RELEASE_REPOSITORY:-busybeaver-homelab/services}"
-RELEASE_TARGET="${RELEASE_TARGET:-homelab}"
-RELEASE_URL="https://github.com/${RELEASE_REPOSITORY}/releases"
-# our own images are signed by the Docker CI of this repository with this annotation
-IMAGE_SIGNATURE_REPOSITORY="busybeaver/homelab-packages"
-
-if [[ ! "${RELEASE_TARGET}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-  echo "invalid release target: ${RELEASE_TARGET}"
+die() {
+  printf '%s\n' "$*" >&2
   exit 1
-fi
-DOCKER_COMPOSE_FILE="docker-compose.${RELEASE_TARGET}.yaml"
-
-cd "${CHECKOUT_DIRECTORY:-.}" || exit 1
-
-# the trusted key must already be on the host; the release cannot vouch for itself
-PUBLIC_KEY_DIRECTORY="${PUBLIC_KEY_DIRECTORY:-$(pwd)/public_key}"
-if [[ ! -f "${PUBLIC_KEY_DIRECTORY}/cosign.pub" ]]; then
-  echo "public key not found: ${PUBLIC_KEY_DIRECTORY}/cosign.pub"
-  exit 1
-fi
-
-download() {
-  curl --proto '=https' --proto-redir '=https' -fsSL --max-time 60 "$@"
 }
 
-LATEST_URL=$(download --output /dev/null --write-out '%{url_effective}' "${RELEASE_URL}/latest")
-TAG="${LATEST_URL##*/}"
-if [[ ! "${TAG}" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+$ ]]; then
-  echo "invalid release tag: ${TAG}"
-  exit 1
-fi
+RELEASE_REPOSITORY=${RELEASE_REPOSITORY:-busybeaver-homelab/services}
+RELEASE_TARGET=${RELEASE_TARGET:-homelab}
+[[ "${RELEASE_REPOSITORY}" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
+  die "Invalid release repository: ${RELEASE_REPOSITORY}"
+[[ "${RELEASE_TARGET}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "invalid release target: ${RELEASE_TARGET}"
+release_url="https://github.com/${RELEASE_REPOSITORY}/releases"
+compose_file="docker-compose.${RELEASE_TARGET}.yaml"
 
-if [[ -f .deployed-release ]]; then
-  DEPLOYED_TAG=$(cat .deployed-release)
-  if [[ "${DEPLOYED_TAG}" == "${TAG}" ]]; then
-    echo "Release ${TAG} is already deployed"
+CDPATH='' cd -P -- "${CHECKOUT_DIRECTORY:-.}"
+PUBLIC_KEY_DIRECTORY=${PUBLIC_KEY_DIRECTORY:-${PWD}/public_key}
+[[ -s "${PUBLIC_KEY_DIRECTORY}/cosign.pub" ]] || die "public key not found or empty: ${PUBLIC_KEY_DIRECTORY}/cosign.pub"
+PUBLIC_KEY_DIRECTORY=$(CDPATH='' cd -- "${PUBLIC_KEY_DIRECTORY}" && pwd -P)
+
+marker=.deployed-release
+if [[ "${RELEASE_REPOSITORY}/${RELEASE_TARGET}" != busybeaver-homelab/services/homelab ]]; then
+  marker=".deployed-releases/${RELEASE_REPOSITORY}/${RELEASE_TARGET}"
+fi
+for file in "${marker}" "${compose_file}" "${compose_file}.previous"; do
+  [[ ! -L "${file}" && (! -e "${file}" || -f "${file}") ]] || die "Expected a regular file: ${file}"
+done
+
+lock=.compose-deploy-lock
+mkdir -- "${lock}" || die "Cannot acquire deployment lock: ${PWD}/${lock}"
+stage=
+cleanup() {
+  local status=$? restore_failed=0
+  if [[ -n "${stage}" ]]; then
+    # The candidate was published, but Compose did not finish and commit the release marker.
+    if [[ -f "${stage}/next-release" && ! -f "${stage}/${compose_file}" ]]; then
+      if [[ -f "${stage}/previous" ]]; then
+        mv -f -- "${stage}/previous" "${compose_file}" || restore_failed=1
+      else
+        rm -f -- "${compose_file}" || restore_failed=1
+      fi
+      if ((restore_failed)); then
+        printf 'Could not restore the Compose file. Inspect %s before removing %s\n' "${stage}" "${lock}" >&2
+        return 1
+      fi
+      printf 'Restored Compose configuration on disk. Check the stack for partial changes.\n' >&2
+    fi
+    rm -rf -- "${stage}"
+  fi
+  rmdir -- "${lock}"
+  return "${status}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+download() {
+  curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 60 --retry 2 "$@"
+}
+
+latest_url=$(download --head --output /dev/null --write-out '%{url_effective}' "${release_url}/latest")
+tag=${latest_url##*/}
+tag_pattern='^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+$'
+[[ "${tag}" =~ ${tag_pattern} && "${latest_url}" == "${release_url}/tag/${tag}" ]] ||
+  die "invalid release tag or URL: ${latest_url}"
+
+prior_marker=${marker}
+if [[ "${marker}" != .deployed-release && ! -e "${marker}" && -f "${compose_file}" && -f .deployed-release ]]; then
+  # A legacy checkout had one unscoped marker. Keep it as a rollback floor
+  # until the first successful deployment records this repository and target.
+  [[ ! -L .deployed-release ]] || die "Expected a regular file: .deployed-release"
+  prior_marker=.deployed-release
+fi
+if [[ -f "${prior_marker}" ]]; then
+  deployed_tag=$(<"${prior_marker}")
+  [[ "${deployed_tag}" =~ ${tag_pattern} ]] || die "Invalid deployment marker: ${prior_marker}"
+  if [[ "${prior_marker}" == "${marker}" && "${deployed_tag}" == "${tag}" && -s "${compose_file}" ]]; then
+    printf 'Release %s is already deployed\n' "${tag}"
     exit 0
   fi
-  if [[ "$(printf '%s\n' "${DEPLOYED_TAG}" "${TAG}" | sort -V | tail -n 1)" != "${TAG}" ]]; then
-    echo "Release ${TAG} is older than the deployed release ${DEPLOYED_TAG}"
-    exit 1
-  fi
+  newest=$(printf '%s\n' "${deployed_tag}" "${tag}" | sort -V | tail -n 1)
+  [[ "${newest}" == "${tag}" ]] || die "Release ${tag} is older than the deployed release ${deployed_tag}"
 fi
 
-TRUSTED_ROOT_DIRECTORY="${TRUSTED_ROOT_DIRECTORY:-$(pwd)/.sigstore-trust}"
-TRUSTED_ROOT_FILE="${TRUSTED_ROOT_DIRECTORY}/trusted_root.json"
-if [[ ! -s "${TRUSTED_ROOT_FILE}" ]]; then
-  echo "Sigstore trusted root not found or empty: ${TRUSTED_ROOT_FILE}. Run refresh_sigstore_trusted_root.sh first." >&2
-  exit 1
+TRUSTED_ROOT_DIRECTORY=${TRUSTED_ROOT_DIRECTORY:-${PWD}/.sigstore-trust}
+[[ "${TRUSTED_ROOT_DIRECTORY}" = /* ]] || TRUSTED_ROOT_DIRECTORY="${PWD}/${TRUSTED_ROOT_DIRECTORY}"
+trusted_root="${TRUSTED_ROOT_DIRECTORY}/trusted_root.json"
+[[ -s "${trusted_root}" ]] ||
+  die "Sigstore trusted root not found or empty: ${trusted_root}. Run refresh_sigstore_trusted_root.sh first."
+
+if command -v docker-compose >/dev/null; then
+  compose=(docker-compose)
+elif docker compose version >/dev/null 2>&1; then
+  compose=(docker compose)
+else
+  die "Docker Compose is required (docker-compose or docker compose)"
 fi
 
-echo "Download release ${TAG} of ${RELEASE_REPOSITORY}"
-RELEASE_DIRECTORY="$(pwd)/tmp"
-rm -rf "${RELEASE_DIRECTORY}"
-trap 'rm -rf "${RELEASE_DIRECTORY}"' EXIT
-mkdir "${RELEASE_DIRECTORY}"
-for ASSET in SHA256SUMS SHA256SUMS.sigstore.json RELEASE "${DOCKER_COMPOSE_FILE}"; do
-  download --output "${RELEASE_DIRECTORY}/${ASSET}" "${RELEASE_URL}/download/${TAG}/${ASSET}"
+stage=$(mktemp -d "${PWD}/.compose-release.XXXXXXXX")
+printf 'Downloading release %s of %s\n' "${tag}" "${RELEASE_REPOSITORY}"
+for asset in SHA256SUMS SHA256SUMS.sigstore.json RELEASE "${compose_file}"; do
+  download --output "${stage}/${asset}" "${release_url}/download/${tag}/${asset}"
 done
 
-echo "Verify the signature of SHA256SUMS"
-docker run \
-  --rm \
-  --security-opt=no-new-privileges \
-  --cap-drop all \
-  --volume "${PUBLIC_KEY_DIRECTORY}":/public_key:ro \
-  --network none \
-  --volume "${TRUSTED_ROOT_FILE}":/trusted_root.json:ro \
-  --volume "${RELEASE_DIRECTORY}":/release:ro \
-  "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify-blob \
-  --offline \
-  --key /public_key/cosign.pub \
-  --trusted-root /trusted_root.json \
-  --bundle /release/SHA256SUMS.sigstore.json \
-  /release/SHA256SUMS
+# Cosign runs as an unprivileged user. Mount individual public inputs so the
+# staging directory can stay private, and use one trust snapshot throughout.
+cp -- "${PUBLIC_KEY_DIRECTORY}/cosign.pub" "${stage}/cosign.pub"
+cp -- "${trusted_root}" "${stage}/trusted_root.json"
+chmod 0644 "${stage}/"{cosign.pub,trusted_root.json,SHA256SUMS,SHA256SUMS.sigstore.json}
+cosign=(docker run --rm --security-opt=no-new-privileges --cap-drop all
+  --volume "${stage}/cosign.pub:/cosign.pub:ro"
+  --volume "${stage}/trusted_root.json:/trusted_root.json:ro")
+cosign_image="ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}"
+verify_options=(--offline --key /cosign.pub --trusted-root /trusted_root.json)
+"${cosign[@]}" --network none \
+  --volume "${stage}/SHA256SUMS:/SHA256SUMS:ro" \
+  --volume "${stage}/SHA256SUMS.sigstore.json:/SHA256SUMS.sigstore.json:ro" \
+  "${cosign_image}" verify-blob "${verify_options[@]}" --bundle /SHA256SUMS.sigstore.json /SHA256SUMS
 
-echo "Check the checksums of RELEASE and ${DOCKER_COMPOSE_FILE}"
-CHECKSUMS=$(grep -E -x "[0-9a-f]{64}  (RELEASE|docker-compose\.${RELEASE_TARGET}\.yaml)" "${RELEASE_DIRECTORY}/SHA256SUMS" || true)
-if [[ "$(grep -c . <<<"${CHECKSUMS}")" -ne 2 ]]; then
-  echo "SHA256SUMS does not list RELEASE and ${DOCKER_COMPOSE_FILE} exactly once"
-  exit 1
+# Select exactly one checksum per required asset, then verify the signed tag binding.
+awk -v compose="${compose_file}" '
+  length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && $0 == ($1 "  " $2) {
+    if ($2 == "RELEASE") { release++; print }
+    if ($2 == compose) { compose_file++; print }
+  }
+  END { if (release != 1 || compose_file != 1) exit 1 }
+' "${stage}/SHA256SUMS" >"${stage}/required-checksums" ||
+  die "SHA256SUMS does not list RELEASE and ${compose_file} exactly once"
+(cd -- "${stage}" && sha256sum -c required-checksums)
+printf '%s\n' "${tag}" | cmp -s - "${stage}/RELEASE" || die "RELEASE does not match the tag ${tag}"
+
+images=$("${compose[@]}" --project-directory "${PWD}" --file "${stage}/${compose_file}" config --images)
+image_pattern='^([^@]+)@sha256:[0-9a-f]{64}$'
+printf '%s\n' "${images}" | sort -u >"${stage}/images"
+while IFS= read -r image; do
+  case "${image}" in
+  ghcr.io/busybeaver/homelab-packages/*)
+    [[ "${image}" =~ ${image_pattern} ]] || die "A digest is required for HomeLab image: ${image}"
+    name=${BASH_REMATCH[1]}
+    reference="${name%:*}@${image##*@}"
+    printf 'Verifying image %s\n' "${reference}"
+    "${cosign[@]}" "${cosign_image}" verify "${verify_options[@]}" \
+      --annotations repo=busybeaver/homelab-packages --output text "${reference}"
+    docker manifest inspect "${reference}" >/dev/null
+    ;;
+  esac
+done <"${stage}/images"
+
+mkdir -p -- "$(dirname -- "${marker}")"
+if [[ -f "${compose_file}" ]]; then
+  cp -p -- "${compose_file}" "${stage}/previous"
 fi
-(cd "${RELEASE_DIRECTORY}" && sha256sum -c - <<<"${CHECKSUMS}")
-
-# the signed RELEASE binds the files to the tag, so an older release cannot be served under a newer tag
-if ! printf '%s\n' "${TAG}" | cmp -s - "${RELEASE_DIRECTORY}/RELEASE"; then
-  echo "RELEASE does not match the tag ${TAG}"
-  exit 1
+printf '%s\n' "${tag}" >"${stage}/next-release"
+mv -f -- "${stage}/${compose_file}" "${compose_file}"
+"${compose[@]}" --file "${compose_file}" up --no-color --detach --remove-orphans
+if [[ -f "${stage}/previous" ]]; then
+  cp -p -- "${stage}/previous" "${stage}/backup"
+  mv -f -- "${stage}/backup" "${compose_file}.previous"
 fi
+mv -f -- "${stage}/next-release" "${marker}"
 
-DOCKER_COMPOSE_IMAGES=$(docker run \
-  --rm \
-  --interactive \
-  --security-opt=no-new-privileges \
-  --cap-drop all \
-  --network none \
-  "mikefarah/yq:${YQ_IMAGE_VERSION}" '.services.[].image' <"${RELEASE_DIRECTORY}/${DOCKER_COMPOSE_FILE}")
-
-printf "The %s file specifies the following Docker images:\n%s\n\n" "${DOCKER_COMPOSE_FILE}" "${DOCKER_COMPOSE_IMAGES}"
-
-echo "Verify the signature of the docker image and if the image is available and accessible on remote registry"
-for DOCKER_COMPOSE_IMAGE in ${DOCKER_COMPOSE_IMAGES}; do
-  # we can only verify the signature of our own images
-  if [[ "${DOCKER_COMPOSE_IMAGE}" =~ ^ghcr\.io\/busybeaver\/homelab-packages\/.* ]]; then
-    echo "Check signature for image: ${DOCKER_COMPOSE_IMAGE}"
-    docker run \
-      --rm \
-      --security-opt=no-new-privileges \
-      --cap-drop all \
-      --volume "${PUBLIC_KEY_DIRECTORY}":/public_key:ro \
-      --volume "${TRUSTED_ROOT_FILE}":/trusted_root.json:ro \
-      "ghcr.io/sigstore/cosign/cosign@${COSIGN_IMAGE_VERSION#*@}" verify \
-      --offline \
-      --key /public_key/cosign.pub \
-      --trusted-root /trusted_root.json \
-      --annotations "repo=${IMAGE_SIGNATURE_REPOSITORY}" \
-      --output text "${DOCKER_COMPOSE_IMAGE}"
-    MANIFEST_REFERENCE="${DOCKER_COMPOSE_IMAGE}"
-    if [[ "${MANIFEST_REFERENCE}" == *:*@* ]]; then
-      IMAGE_WITH_TAG="${MANIFEST_REFERENCE%@*}"
-      MANIFEST_REFERENCE="${IMAGE_WITH_TAG%:*}@${MANIFEST_REFERENCE##*@}"
-    fi
-    echo "Check if the image is available and accessible on remote registry: ${MANIFEST_REFERENCE}"
-    docker manifest inspect "${MANIFEST_REFERENCE}" >/dev/null
-  else
-    echo "Skipping signature and image availability check for image: ${DOCKER_COMPOSE_IMAGE}"
-  fi
-done
-
-echo "Verification and image availability check finished and succeeded"
-
-echo "Replacing old ${DOCKER_COMPOSE_FILE} file"
-if [[ -f "${DOCKER_COMPOSE_FILE}" ]]; then
-  mv "${DOCKER_COMPOSE_FILE}" "${DOCKER_COMPOSE_FILE}.previous"
+printf 'Deployed release %s\n' "${tag}"
+if [[ "${SHOW_COMPOSE_LOGS:-}" == TRUE ]]; then
+  "${compose[@]}" --file "${compose_file}" logs --no-color --tail=25 ||
+    printf 'Could not read Compose logs\n' >&2
 fi
-mv "${RELEASE_DIRECTORY}/${DOCKER_COMPOSE_FILE}" "${DOCKER_COMPOSE_FILE}"
-
-echo "Start/update docker-compose in detached mode"
-docker-compose --file "${DOCKER_COMPOSE_FILE}" up --no-color --detach --remove-orphans
-printf '%s\n' "${TAG}" >.deployed-release
-sleep 10
-docker-compose --file "${DOCKER_COMPOSE_FILE}" logs --no-color --tail="25"
-
-echo "download_docker_compose.sh script finished successfully at $(date)"

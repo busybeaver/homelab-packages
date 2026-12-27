@@ -1,107 +1,98 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IFS=$'\n\t'
 
-LC_ALL=C
+export LC_ALL=C
 
-shopt -s nocasematch
-if [[ "${DEBUG_SCRIPT:-}" == "TRUE" ]]; then
-  set -x
+script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+config=${HOMELAB_PACKAGES_CONFIG_FOLDER:-${HOME}/homelab-packages-config}
+config=${config/#\~\//"${HOME}/"}
+export ACME_HOME="${config}/acme.sh"
+export GLOBAL_ENV_FILE="${config}/env_files/cf.env"
+
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+enabled() { [[ "$1" == [Tt][Rr][Uu][Ee] ]]; }
+
+# Keep legacy whitespace-separated options and accept exact arguments via argv.
+extra_args=()
+IFS=$' \t\n' read -r -d '' -a extra_args < <(printf '%s\0' "${ADDITIONAL_ARGUMENTS:-}")
+extra_args+=("$@")
+
+issue() {
+  local status=0
+  bash "${script_dir}/acme_run.sh" --issue --dns dns_cf --server letsencrypt \
+    "$@" ${extra_args[@]+"${extra_args[@]}"} || status=$?
+  # acme.sh returns 2 when the existing certificate is still current.
+  [[ "${status}" == 0 || "${status}" == 2 ]] || exit "${status}"
+  issue_status=${status}
+}
+
+configure_service() {
+  local service=$1 action=$2 user=$3 primary=$4
+  shift 4
+  local domain="${primary}.${ROOT_DOMAIN}" alias hook=
+  local -a arguments=(--domain "${domain}") deploy_options=(--domain "${domain}")
+  for alias; do
+    arguments+=(--domain "${alias}.${ROOT_DOMAIN}")
+  done
+
+  if [[ "${action}" == fritzbox ]]; then
+    arguments+=(--keylength 4096)
+  elif [[ "${action}" == local ]]; then
+    local owner_pattern='^[A-Za-z0-9_][A-Za-z0-9_.-]*$'
+    [[ "${user}" =~ ${owner_pattern} && "${DOCKER_USER_GROUP:-}" =~ ${owner_pattern} ]] ||
+      die "Set a valid certificate user and DOCKER_USER_GROUP for ${service}"
+    hook=$(
+      printf 'cert_dir="/volume_base_directory/%s/cert"\nowner="%s:%s"\n' "${service}" "${user}" "${DOCKER_USER_GROUP}"
+      cat <<'HOOK'
+set -eu
+mkdir -p -- "$cert_dir"
+stage=$(mktemp -d "$cert_dir/.certificate.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+install -m 0600 -o "${owner%:*}" -g "${owner#*:}" -- "$CERT_KEY_PATH" "$stage/cert.key"
+install -m 0644 -o "${owner%:*}" -g "${owner#*:}" -- "$CERT_PATH" "$stage/cert.cer"
+mv -fT -- "$stage/cert.key" "$cert_dir/cert.key"
+mv -fT -- "$stage/cert.cer" "$cert_dir/cert.cer"
+HOOK
+    )
+    arguments+=(--post-hook : --reloadcmd "${hook}")
+  fi
+
+  printf 'Configuring certificate renewal for %s\n' "${domain}"
+  export ENV_FILE="${config}/env_files/${service}.env"
+  issue "${arguments[@]}"
+
+  case "${action}" in
+  synology_dsm | fritzbox)
+    if [[ "${action}" == synology_dsm ]] && enabled "${ACME_DEPLOY_INSECURE:-}"; then
+      deploy_options+=(--insecure)
+    fi
+    bash "${script_dir}/acme_run.sh" --deploy "${deploy_options[@]}" --deploy-hook "${action}"
+    ;;
+  local)
+    # Update the saved hook even when no new certificate was issued.
+    if [[ "${issue_status}" == 2 ]]; then
+      bash "${script_dir}/acme_run.sh" --install-cert --domain "${domain}" --post-hook no --reloadcmd "${hook}"
+    fi
+    ;;
+  esac
+}
+
+if ! enabled "${INIT_SYNOLOGY:-}" && ! enabled "${INIT_FRITZ_BOX:-}" && ! enabled "${INIT_ADGUARD:-}" &&
+  ! enabled "${INIT_UPTIME_KUMA:-}" && ! enabled "${INIT_HOMEBRIDGE:-}" && ! enabled "${INIT_N8N:-}" &&
+  ! enabled "${INIT_NODE_RED:-}"; then
+  printf 'No certificates selected. Set one or more INIT_* flags to TRUE.\n'
+  exit 0
 fi
-shopt -u nocasematch
+root_pattern='^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$'
+[[ "${ROOT_DOMAIN:-}" =~ ${root_pattern} ]] || die "Set ROOT_DOMAIN to the DNS suffix for these certificates"
 
-echo "acme_init.sh script started at $(date)"
-
-HOMELAB_PACKAGES_CONFIG="${HOMELAB_PACKAGES_CONFIG_FOLDER:-~/homelab-packages-config}"
-
-# note: unifi is running ssl cert updates on its own
-
-# general setup
-export CERT_DNS="dns_cf"
-export ACME_DIRECTORY_RESOURCE="letsencrypt"
-export ACME_HOME="${HOMELAB_PACKAGES_CONFIG}/acme.sh"
-export GLOBAL_ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/cf.env"
-
-# synology nas
-if [[ "${INIT_SYNOLOGY^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for Synology 1 ---"
-  export CERT_DOMAIN_1="nas1.${ROOT_DOMAIN}"
-  export CERT_DOMAIN_2="synology1.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/syno.env"
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" ${ADDITIONAL_ARGUMENTS:-}
-  bash scripts/acme_run.sh --deploy --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --deploy-hook synology_dsm --insecure
-  echo "--- Finished certificate renewal setup for Synology 1 ---"
-fi
-
-# fritz!box
-if [[ "${INIT_FRITZ_BOX^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for Fritz!Box ---"
-  export CERT_DOMAIN_1="fritz-box.${ROOT_DOMAIN}"
-  export CERT_DOMAIN_2="router.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/fritz-box.env"
-  # fritzbox does not support ecc keys, only rsa keys
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" --keylength 4096 ${ADDITIONAL_ARGUMENTS:-}
-  bash scripts/acme_run.sh --deploy --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --deploy-hook fritzbox --insecure
-  echo "--- Finished certificate renewal setup for Fritz!Box ---"
-fi
-
-# adguard
-if [[ "${INIT_ADGUARD^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for Adguard 1 ---"
-  export CERT_DOMAIN_1="adguard1.${ROOT_DOMAIN}"
-  export CERT_DOMAIN_2="dns1.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/adguard.env"
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" ${ADDITIONAL_ARGUMENTS:-} \
-    --post-hook "set -x && cp \$CERT_KEY_PATH /volume_base_directory/adguard/cert/cert.key && cp \$CERT_PATH /volume_base_directory/adguard/cert/cert.cer && chown -R ${ADGUARD_USER}:${DOCKER_USER_GROUP} /volume_base_directory/adguard/cert"
-  echo "--- Finished certificate renewal setup for Adguard 1 ---"
-fi
-
-# uptime-kuma
-if [[ "${INIT_UPTIME_KUMA^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for Uptime Kuma ---"
-  export CERT_DOMAIN_1="uptime.${ROOT_DOMAIN}"
-  export CERT_DOMAIN_2="status.${ROOT_DOMAIN}"
-  export CERT_DOMAIN_3="health.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/uptime-kuma.env"
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --domain "${CERT_DOMAIN_3}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" ${ADDITIONAL_ARGUMENTS:-} \
-    --post-hook "set -x && cp \$CERT_KEY_PATH /volume_base_directory/uptime-kuma/cert/cert.key && cp \$CERT_PATH /volume_base_directory/uptime-kuma/cert/cert.cer && chown -R ${UPTIME_KUMA_USER}:${DOCKER_USER_GROUP} /volume_base_directory/uptime-kuma/cert"
-  echo "--- Finished certificate renewal setup for Uptime Kuma ---"
-fi
-
-# homebridge
-if [[ "${INIT_HOMEBRIDGE^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for Homebridge ---"
-  export CERT_DOMAIN="homebridge.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/homebridge.env"
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" ${ADDITIONAL_ARGUMENTS:-}
-  echo "--- Finished certificate renewal setup for Homebridge ---"
-fi
-
-# n8n
-if [[ "${INIT_N8N^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for N8N ---"
-  export CERT_DOMAIN="n8n.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/n8n.env"
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" ${ADDITIONAL_ARGUMENTS:-}
-  echo "--- Finished certificate renewal setup for N8N ---"
-fi
-
-# node-red
-if [[ "${INIT_NODE_RED^^}" == "TRUE" ]]; then
-  echo "--- Initialize certificate renewal setup for Node-RED ---"
-  export CERT_DOMAIN_1="node-red.${ROOT_DOMAIN}"
-  export CERT_DOMAIN_2="automation.${ROOT_DOMAIN}"
-  export ENV_FILE="${HOMELAB_PACKAGES_CONFIG}/env_files/node-red.env"
-  # shellcheck disable=SC2086
-  bash scripts/acme_run.sh --issue --domain "${CERT_DOMAIN_1}" --domain "${CERT_DOMAIN_2}" --dns "${CERT_DNS}" --server "${ACME_DIRECTORY_RESOURCE}" ${ADDITIONAL_ARGUMENTS:-} \
-    --post-hook "set -x && cp \$CERT_KEY_PATH /volume_base_directory/node-red/cert/cert.key && cp \$CERT_PATH /volume_base_directory/node-red/cert/cert.cer && chown -R ${NODE_RED_USER}:${DOCKER_USER_GROUP} /volume_base_directory/node-red/cert"
-  echo "--- Finished certificate renewal setup for Node-RED ---"
-fi
-
-echo "acme_init.sh script finished successfully at $(date)"
+if enabled "${INIT_SYNOLOGY:-}"; then configure_service syno synology_dsm "" nas1 synology1; fi
+if enabled "${INIT_FRITZ_BOX:-}"; then configure_service fritz-box fritzbox "" fritz-box router; fi
+if enabled "${INIT_ADGUARD:-}"; then configure_service adguard local "${ADGUARD_USER:-}" adguard1 dns1; fi
+if enabled "${INIT_UPTIME_KUMA:-}"; then configure_service uptime-kuma local "${UPTIME_KUMA_USER:-}" uptime status health; fi
+if enabled "${INIT_HOMEBRIDGE:-}"; then configure_service homebridge issue "" homebridge; fi
+if enabled "${INIT_N8N:-}"; then configure_service n8n issue "" n8n; fi
+if enabled "${INIT_NODE_RED:-}"; then configure_service node-red local "${NODE_RED_USER:-}" node-red automation; fi
