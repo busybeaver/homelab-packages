@@ -22,7 +22,7 @@ FROM public.ecr.aws/lts/ubuntu:24.04@sha256:22a8228e1e48cbe7e0e0f2056e752ffb8a35
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s CMD curl --fail http://127.0.0.1:8581 || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s CMD ["curl", "--fail", "http://127.0.0.1:8581"]
 
 COPY --from=build /tmp/homebridge.gpg /etc/apt/trusted.gpg.d/homebridge.gpg
 
@@ -43,7 +43,7 @@ RUN --mount=type=cache,id=apt,sharing=locked,target=/var/cache/apt \
     apt-get update && \
     apt-get install --yes --no-install-recommends --no-install-suggests \
       libcap2-bin="${LIBCAP_VERSION}" \
-      homebridge="${HOMEBRIDGE_VERSION:1}" && \
+      homebridge="${HOMEBRIDGE_VERSION#v}" && \
     # Cleanup
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* && \
