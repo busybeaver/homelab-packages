@@ -92,21 +92,29 @@ The upstream Synology hook defaults to HTTP when no scheme is configured. `ACME_
 one-time Synology deploy option for bootstrapping with a self-signed certificate. The pinned upstream Fritz!Box
 hook disables endpoint certificate validation internally, including when invoked during renewal.
 
-### Restore internal PostgreSQL connectivity on DSM
+### Reconcile Docker firewall rules on DSM
 
-If DSM's forwarding firewall blocks traffic between containers on `homelab-services_postgres_internal`, run
-[`reconcile_postgres_firewall.sh`](scripts/reconcile_postgres_firewall.sh) as root. The helper resolves the current
-Linux bridge and subnet for that internal Docker network and adds a `FORWARD_FIREWALL` rule for TCP port 5432 that
-matches only traffic entering and leaving on that bridge within its subnet.
+Install [`reconcile_firewall.sh`](scripts/reconcile_firewall.sh) through the signed maintenance-script updater.
+Run it as root from DSM Task Scheduler and schedule the task to repeat throughout the day so it restores rules
+after a reboot or firewall reload. Use this command with the installed scripts path:
 
-Create a root DSM Task Scheduler user-defined task running `/bin/bash /absolute/path/to/scripts/reconcile_postgres_firewall.sh`.
-Schedule it to repeat throughout the day so it reapplies the rule after DSM restarts or reloads the firewall.
-The script does nothing when the rule is already present. To remove the rule, disable the task and run the same
-command with `remove` appended. Install and refresh the helper through the signed maintenance-script updater.
+```bash
+/bin/bash /absolute/path/to/scripts/reconcile_firewall.sh apply
+```
 
-If DSM also blocks Open WebUI from reaching LiteLLM, set `ALLOW_LITELLM_FORWARDING=TRUE` in the same task.
-This adds a separate same-bridge rule for TCP port 4000 within `homelab-services_ai_network`. Use the same
-setting when running `remove` to remove both rules.
+Existing tasks using `reconcile_postgres_firewall.sh` can keep that command. The signed update installs a
+compatibility wrapper that passes the arguments and environment to the new script.
+
+- **PostgreSQL** allows TCP 5432 only within the internal database bridge. The rule does not publish a host port.
+- **Node-RED** allows the sidecar to reach the app on TCP 1880 and its configured DNS resolver on UDP 53.
+  The script discovers the current container addresses and interfaces. It removes its Node-RED rules if
+  the dedicated bridge or either container attachment is absent. DSM's LAN firewall rule still controls
+  access to the published Node-RED port.
+- **LiteLLM** keeps the optional same-bridge TCP 4000 rule. Set `ALLOW_LITELLM_FORWARDING=TRUE` in the task
+  when this rule is needed.
+
+To remove the managed rules, disable the task and run the same command with `remove` instead of `apply`.
+Use the same value of `ALLOW_LITELLM_FORWARDING` if you enabled the optional rule.
 
 ### Install Doppler or adjust DSM host configuration
 
