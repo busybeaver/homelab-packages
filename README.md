@@ -110,8 +110,9 @@ compatibility wrapper that passes the arguments and environment to the new scrip
   The script discovers the current container addresses and interfaces. It removes its Node-RED rules if
   the dedicated bridge or either container attachment is absent. DSM's LAN firewall rule still controls
   access to the published Node-RED port.
-- **LiteLLM** keeps the optional same-bridge TCP 4000 rule. Set `ALLOW_LITELLM_FORWARDING=TRUE` in the task
-  when this rule is needed.
+- **LiteLLM** allows UDP 53 from `litellm-ts` to its configured IPv4 resolver. The DNS rule follows the
+  sidecar's current outbound Docker bridge and requires the services release that sets its `dns` value.
+  The same-bridge TCP 4000 rule remains optional. Set `ALLOW_LITELLM_FORWARDING=TRUE` when it is needed.
 
 To remove the managed rules, disable the task and run the same command with `remove` instead of `apply`.
 Use the same value of `ALLOW_LITELLM_FORWARDING` if you enabled the optional rule.

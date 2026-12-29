@@ -4,7 +4,9 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 chain=FORWARD_FIREWALL
 node_red_chain=HOMELAB_NODE_RED
+litellm_dns_chain=HOMELAB_LITELLM_DNS
 node_red_network=homelab-services_node-red_bridge
+ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 # Keep the original lock so an older invocation and its replacement cannot overlap.
 lock=/var/run/homelab-postgres-firewall.lock
 
@@ -77,57 +79,33 @@ reconcile_same_bridge() {
   fi
 }
 
-remove_node_red_rules() {
-  if iptables -w 5 -C "$chain" -j "$node_red_chain" 2>/dev/null; then
-    iptables -w 5 -D "$chain" -j "$node_red_chain"
+remove_managed_chain() {
+  local managed_chain=$1
+
+  if iptables -w 5 -C "$chain" -j "$managed_chain" 2>/dev/null; then
+    iptables -w 5 -D "$chain" -j "$managed_chain"
   fi
-  if iptables -w 5 -S "$node_red_chain" >/dev/null 2>&1; then
-    iptables -w 5 -F "$node_red_chain"
-    iptables -w 5 -X "$node_red_chain"
+  if iptables -w 5 -S "$managed_chain" >/dev/null 2>&1; then
+    iptables -w 5 -F "$managed_chain"
+    iptables -w 5 -X "$managed_chain"
   fi
 }
 
-reconcile_node_red() {
-  local networks endpoints app_ip sidecar_ip resolver metadata bridge uplink rules drop_line insert_jump=true
-  local ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
-  local -a backend dns
+reconcile_managed_chain() {
+  local managed_chain=$1 rule_spec rules drop_line insert_jump=true all_present=true
+  local -a rule
+  shift
 
-  networks=$(docker network ls --format '{{.Name}}')
-  if ! grep -qxF -- "$node_red_network" <<<"$networks"; then
-    remove_node_red_rules
-    return
-  fi
-  endpoints=$(docker network inspect --format '{{range .Containers}}{{println .Name .IPv4Address}}{{end}}' "$node_red_network")
-  app_ip=$(awk '$1 == "node-red" {sub(/\/.*/, "", $2); print $2}' <<<"$endpoints")
-  sidecar_ip=$(awk '$1 == "node-red-ts" {sub(/\/.*/, "", $2); print $2}' <<<"$endpoints")
-  if [[ -z $app_ip || -z $sidecar_ip ]]; then
-    remove_node_red_rules
-    return
-  fi
-
-  resolver=$(docker inspect --format '{{if eq (len .HostConfig.Dns) 1}}{{index .HostConfig.Dns 0}}{{end}}' node-red-ts)
-  if [[ ! $app_ip =~ $ipv4 || ! $sidecar_ip =~ $ipv4 || ! $resolver =~ $ipv4 ||
-    $app_ip == "$sidecar_ip" || $resolver == "$app_ip" || $resolver == "$sidecar_ip" ]]; then
-    printf 'Expected distinct Node-RED container addresses and one IPv4 resolver.\n' >&2
-    return 1
-  fi
-
-  metadata=$(resolve_bridge "$node_red_network" false)
-  read -r bridge _ <<<"$metadata"
-  uplink=$(ip -4 route get "$resolver" from "$sidecar_ip" iif "$bridge" | awk '
-    NR == 1 {for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}
-  ')
-  if [[ ! $uplink =~ ^[a-zA-Z0-9_.-]+$ || $uplink == "$bridge" || $uplink == lo ]]; then
-    printf 'Could not identify the Node-RED sidecar resolver uplink.\n' >&2
-    return 1
-  fi
-
-  backend=(-i "$bridge" -o "$bridge" -s "$sidecar_ip/32" -d "$app_ip/32" -p tcp --dport 1880 -j ACCEPT)
-  dns=(-i "$bridge" -o "$uplink" -s "$sidecar_ip/32" -d "$resolver/32" -p udp --dport 53 -j ACCEPT)
-  if iptables -w 5 -C "$chain" -j "$node_red_chain" 2>/dev/null; then
+  if iptables -w 5 -C "$chain" -j "$managed_chain" 2>/dev/null; then
     insert_jump=false
-    if iptables -w 5 -C "$node_red_chain" "${backend[@]}" 2>/dev/null &&
-      iptables -w 5 -C "$node_red_chain" "${dns[@]}" 2>/dev/null; then
+    for rule_spec; do
+      read -r -a rule <<<"$rule_spec"
+      if ! iptables -w 5 -C "$managed_chain" "${rule[@]}" 2>/dev/null; then
+        all_present=false
+        break
+      fi
+    done
+    if [[ $all_present == true ]]; then
       return 0
     fi
   else
@@ -144,19 +122,108 @@ reconcile_node_red() {
 
   # Replace the dedicated chain on address changes while retaining all unrelated rules.
   {
-    printf '*filter\n:%s - [0:0]\n' "$node_red_chain"
-    printf -- '-A %s %s\n' "$node_red_chain" "${backend[*]}" "$node_red_chain" "${dns[*]}"
+    printf '*filter\n:%s - [0:0]\n' "$managed_chain"
+    for rule_spec; do
+      printf -- '-A %s %s\n' "$managed_chain" "$rule_spec"
+    done
     printf 'COMMIT\n'
   } | iptables-restore --noflush --wait=5
   if [[ $insert_jump == true ]]; then
-    iptables -w 5 -I "$chain" "$drop_line" -j "$node_red_chain"
+    iptables -w 5 -I "$chain" "$drop_line" -j "$managed_chain"
   fi
-  printf 'Allowed the Node-RED sidecar to reach its HTTP backend and DNS resolver.\n'
+  printf 'Reconciled rules in %s.\n' "$managed_chain"
+}
+
+sidecar_resolver() {
+  docker inspect --format '{{if eq (len .HostConfig.Dns) 1}}{{index .HostConfig.Dns 0}}{{end}}' "$1"
+}
+
+resolve_uplink() {
+  local resolver=$1 sidecar_ip=$2 bridge=$3 uplink
+  uplink=$(ip -4 route get "$resolver" from "$sidecar_ip" iif "$bridge" | awk '
+    NR == 1 {for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}
+  ')
+  if [[ ! $uplink =~ ^[a-zA-Z0-9_.-]+$ || $uplink == "$bridge" || $uplink == lo ]]; then
+    printf 'Could not identify the sidecar resolver uplink.\n' >&2
+    return 1
+  fi
+  printf '%s\n' "$uplink"
+}
+
+reconcile_node_red() {
+  local networks endpoints app_ip sidecar_ip resolver metadata bridge uplink
+
+  networks=$(docker network ls --format '{{.Name}}')
+  if ! grep -qxF -- "$node_red_network" <<<"$networks"; then
+    remove_managed_chain "$node_red_chain"
+    return
+  fi
+  endpoints=$(docker network inspect --format '{{range .Containers}}{{println .Name .IPv4Address}}{{end}}' "$node_red_network")
+  app_ip=$(awk '$1 == "node-red" {sub(/\/.*/, "", $2); print $2}' <<<"$endpoints")
+  sidecar_ip=$(awk '$1 == "node-red-ts" {sub(/\/.*/, "", $2); print $2}' <<<"$endpoints")
+  if [[ -z $app_ip || -z $sidecar_ip ]]; then
+    remove_managed_chain "$node_red_chain"
+    return
+  fi
+
+  resolver=$(sidecar_resolver node-red-ts)
+  if [[ ! $app_ip =~ $ipv4 || ! $sidecar_ip =~ $ipv4 || ! $resolver =~ $ipv4 ||
+    $app_ip == "$sidecar_ip" || $resolver == "$app_ip" || $resolver == "$sidecar_ip" ]]; then
+    printf 'Expected distinct Node-RED container addresses and one IPv4 resolver.\n' >&2
+    return 1
+  fi
+
+  metadata=$(resolve_bridge "$node_red_network" false)
+  read -r bridge _ <<<"$metadata"
+  uplink=$(resolve_uplink "$resolver" "$sidecar_ip" "$bridge")
+  reconcile_managed_chain "$node_red_chain" \
+    "-i $bridge -o $bridge -s $sidecar_ip/32 -d $app_ip/32 -p tcp --dport 1880 -j ACCEPT" \
+    "-i $bridge -o $uplink -s $sidecar_ip/32 -d $resolver/32 -p udp --dport 53 -j ACCEPT"
+}
+
+reconcile_litellm_dns() {
+  local containers resolver sidecar_ip attachments network metadata bridge uplink
+
+  containers=$(docker ps --format '{{.Names}}')
+  if ! grep -qxF -- litellm-ts <<<"$containers"; then
+    remove_managed_chain "$litellm_dns_chain"
+    return
+  fi
+
+  # Before the updated Compose release, the sidecar inherits Docker's upstream resolvers.
+  resolver=$(sidecar_resolver litellm-ts)
+  if [[ -z $resolver ]]; then
+    remove_managed_chain "$litellm_dns_chain"
+    return
+  fi
+  if [[ ! $resolver =~ $ipv4 ]]; then
+    printf 'Expected an IPv4 DNS resolver for litellm-ts.\n' >&2
+    return 1
+  fi
+
+  # Docker may choose either bridge as the default gateway after container recreation.
+  sidecar_ip=$(docker exec litellm-ts ip -4 route get "$resolver" | awk '
+    NR == 1 {for (i = 1; i < NF; i++) if ($i == "src") {print $(i + 1); exit}}
+  ')
+  attachments=$(docker inspect --format '{{range $name, $network := .NetworkSettings.Networks}}{{println $name $network.IPAddress}}{{end}}' litellm-ts)
+  network=$(awk -v ip="$sidecar_ip" 'NF == 2 && $2 == ip {print $1}' <<<"$attachments")
+  if [[ ! $sidecar_ip =~ $ipv4 || $sidecar_ip == "$resolver" ||
+    ($network != homelab-services_ai_network && $network != homelab-services_ts_egress) ]]; then
+    printf 'Expected the LiteLLM sidecar DNS route to use one of its Compose bridges.\n' >&2
+    return 1
+  fi
+
+  metadata=$(resolve_bridge "$network" false)
+  read -r bridge _ <<<"$metadata"
+  uplink=$(resolve_uplink "$resolver" "$sidecar_ip" "$bridge")
+  reconcile_managed_chain "$litellm_dns_chain" \
+    "-i $bridge -o $uplink -s $sidecar_ip/32 -d $resolver/32 -p udp --dport 53 -j ACCEPT"
 }
 
 iptables -w 5 -S "$chain" >/dev/null
 if [[ $operation == remove ]]; then
-  remove_node_red_rules
+  remove_managed_chain "$node_red_chain"
+  remove_managed_chain "$litellm_dns_chain"
 fi
 reconcile_same_bridge homelab-services_postgres_internal true 5432
 if [[ ${ALLOW_LITELLM_FORWARDING:-} == TRUE ]]; then
@@ -164,4 +231,5 @@ if [[ ${ALLOW_LITELLM_FORWARDING:-} == TRUE ]]; then
 fi
 if [[ $operation == apply ]]; then
   reconcile_node_red
+  reconcile_litellm_dns
 fi
