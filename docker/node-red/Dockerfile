@@ -11,12 +11,12 @@ ARG NPM_CACHE_FOLDER="/usr/src/node-red/npm_cache"
 ARG LIBCAP_VERSION="2.78-r1"
 
 # Allow nodejs to run on privileged ports
-USER root
+USER 0
 RUN --mount=type=cache,id=apk,sharing=locked,target=/var/cache/apk \
     apk --update-cache upgrade && \
     apk --update-cache add libcap=${LIBCAP_VERSION} && \
     setcap 'cap_net_bind_service=+eip' "$(readlink -f "$(which node)")"
-USER node-red
+USER 1000
 
 # renovate: datasource=npm depName=node-red-contrib-homekit-bridged versioning=npm
 ARG NODE_RED_HOMEKIT_BRIDGED_VERSION=1.7.3

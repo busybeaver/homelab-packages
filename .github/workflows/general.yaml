@@ -30,6 +30,7 @@ jobs:
     uses: busybeaver/homelab-shared/.github/workflows/general.yaml@663631c2e5e92a9e5571e20dbd651558ce9b038b # v1.1.183
     with:
       lintDocker: true
-      filterRegexExclude: .*\.github\/linters\/.*
+      # Super-Linter can classify the inline Bash tasks in mise.toml as a shell script.
+      filterRegexExclude: ^/github/workspace/mise[.]toml$|.*\.github\/linters\/.*
     secrets:
       GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
