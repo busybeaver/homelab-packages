@@ -4,7 +4,7 @@ FROM ghcr.io/micromdm/micromdm:v1.13.1@sha256:4ea541d809bc7665b013b56a89c2bd17fe
 # Enabling the docker healthcheck below
 ENV MICROMDM_HTTP_HOMEPAGE=true
 
-HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD curl --fail http://127.0.0.1:8080 || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD ["curl", "--fail", "http://127.0.0.1:8080"]
 
 # renovate: datasource=repology depName=alpine_3_21/libcap versioning=loose
 ARG LIBCAP_VERSION="2.71-r0"

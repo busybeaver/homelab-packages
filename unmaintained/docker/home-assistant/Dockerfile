@@ -9,7 +9,7 @@ RUN git clone --depth 1 --branch ${GIT_TAG_VERSION} https://github.com/tribut/ho
 
 FROM homeassistant/home-assistant:2026.12@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae
 
-HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD curl --fail http://127.0.0.1:8123 || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD ["curl", "--fail", "http://127.0.0.1:8123"]
 
 ARG HOME_ASSISTANT_ENTRYPOINT="/etc/services.d/home-assistant/run"
 

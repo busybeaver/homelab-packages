@@ -7,10 +7,10 @@ COPY entrypoint.sh /app/extra/entrypoint.sh
 
 # setcap comes with libcap2-bin in the base image; installing a pinned Debian version broke the build whenever Debian
 # replaced it with a security update
-USER root
+USER 0
 RUN \
     # Make start script executable
     chmod +x /app/extra/entrypoint.sh && \
     # Allow nodejs to run on privileged ports
     setcap 'cap_net_bind_service=+eip' "$(readlink -f "$(which node)")"
-USER node
+USER 1000
