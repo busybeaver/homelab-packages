@@ -66,10 +66,10 @@ run() {
 printf 'remote key\n' >"${work}/origin/cosign.pub"
 printf 'current\n' >"${work}/deploy/scripts/current.sh"
 printf 'new script\n' >"${work}/origin/scripts/signed.sh"
-cp -- "${scripts}/reconcile_postgres_firewall.sh" "${work}/origin/scripts/"
+cp -- "${scripts}/reconcile_firewall.sh" "${scripts}/reconcile_postgres_firewall.sh" "${work}/origin/scripts/"
 printf 'unsigned script\n' >"${work}/origin/scripts/unlisted.sh"
 printf 'signature\n' >"${work}/origin/scripts/scripts.sha256.sig"
-(cd "${work}/origin/scripts" && sha256sum ./signed.sh ./reconcile_postgres_firewall.sh >scripts.sha256)
+(cd "${work}/origin/scripts" && sha256sum ./signed.sh ./reconcile_firewall.sh ./reconcile_postgres_firewall.sh >scripts.sha256)
 
 : >"${STUB_CALLS}"
 run bash "${scripts}/download_scripts.sh"
@@ -89,11 +89,26 @@ assert "publication failure restores the previous scripts" grep -qx current "${w
 run bash "${scripts}/download_scripts.sh"
 assert "installs a verified update" test "${status}" -eq 0
 assert "installs the listed script" grep -qx 'new script' "${work}/deploy/scripts/signed.sh"
-assert "installs the signed PostgreSQL firewall helper" cmp -s \
+assert "installs the signed firewall reconciler" cmp -s \
+  "${scripts}/reconcile_firewall.sh" "${work}/deploy/scripts/reconcile_firewall.sh"
+assert "installs the legacy scheduled-task entry point" cmp -s \
   "${scripts}/reconcile_postgres_firewall.sh" "${work}/deploy/scripts/reconcile_postgres_firewall.sh"
 assert "omits unsigned files" test ! -e "${work}/deploy/scripts/unlisted.sh"
 assert "binds the locally provisioned key" grep -qxF "local key" "${STUB_CALLS}"
 assert "leaves the local key intact" grep -qx 'local key' "${work}/deploy/public_key/cosign.pub"
+
+# Run the installed compatibility wrapper from another directory with a harmless stand-in.
+cat >"${work}/deploy/scripts/reconcile_firewall.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${ALLOW_LITELLM_FORWARDING:-}" "$@" >"${STUB_CALLS}"
+exit 7
+STUB
+(
+  cd "${work}" && run env ALLOW_LITELLM_FORWARDING=TRUE bash "${work}/deploy/scripts/reconcile_postgres_firewall.sh" remove
+  assert "legacy entry point returns the reconciler exit status" test "${status}" -eq 7
+)
+printf 'TRUE\nremove\n' >"${work}/expected"
+assert "legacy entry point passes options and arguments" cmp -s "${work}/expected" "${STUB_CALLS}"
 
 rm -- "${work}/origin/scripts/signed.sh"
 ln -s -- unlisted.sh "${work}/origin/scripts/signed.sh"
