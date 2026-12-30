@@ -113,6 +113,9 @@ compatibility wrapper that passes the arguments and environment to the new scrip
 - **LiteLLM** allows UDP 53 from `litellm-ts` to its configured IPv4 resolver. The DNS rule follows the
   sidecar's current outbound Docker bridge and requires the services release that sets its `dns` value.
   The same-bridge TCP 4000 rule remains optional. Set `ALLOW_LITELLM_FORWARDING=TRUE` when it is needed.
+- **Open WebUI** allows the sidecar to reach the app on TCP 8080 over their private bridge. The app and sidecar
+  can reach their configured IPv4 resolver on UDP 53 over their respective outbound bridges. These rules
+  activate with the bridge-only services release and are removed if the container attachments disappear.
 
 To remove the managed rules, disable the task and run the same command with `remove` instead of `apply`.
 Use the same value of `ALLOW_LITELLM_FORWARDING` if you enabled the optional rule.

@@ -5,6 +5,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 chain=FORWARD_FIREWALL
 node_red_chain=HOMELAB_NODE_RED
 litellm_dns_chain=HOMELAB_LITELLM_DNS
+open_webui_chain=HOMELAB_OPEN_WEBUI
 node_red_network=homelab-services_node-red_bridge
 ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 # Keep the original lock so an older invocation and its replacement cannot overlap.
@@ -134,21 +135,34 @@ reconcile_managed_chain() {
   printf 'Reconciled rules in %s.\n' "$managed_chain"
 }
 
-sidecar_resolver() {
-  # Docker can report null when a sidecar inherits the host's resolvers.
+container_resolver() {
+  # Docker can report null when a container inherits the host's resolvers.
   docker inspect --format '{{with .HostConfig.Dns}}{{if eq (len .) 1}}{{index . 0}}{{end}}{{end}}' "$1"
 }
 
 resolve_uplink() {
-  local resolver=$1 sidecar_ip=$2 bridge=$3 uplink
-  uplink=$(ip -4 route get "$resolver" from "$sidecar_ip" iif "$bridge" | awk '
+  local resolver=$1 source_ip=$2 bridge=$3 uplink
+  uplink=$(ip -4 route get "$resolver" from "$source_ip" iif "$bridge" | awk '
     NR == 1 {for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}
   ')
   if [[ ! $uplink =~ ^[a-zA-Z0-9_.-]+$ || $uplink == "$bridge" || $uplink == lo ]]; then
-    printf 'Could not identify the sidecar resolver uplink.\n' >&2
+    printf 'Could not identify the DNS resolver uplink.\n' >&2
     return 1
   fi
   printf '%s\n' "$uplink"
+}
+
+docker_bridge_dns_rule() {
+  local network=$1 source_ip=$2 resolver=$3 metadata bridge uplink
+  metadata=$(resolve_bridge "$network" false)
+  read -r bridge _ <<<"$metadata"
+  uplink=$(resolve_uplink "$resolver" "$source_ip" "$bridge")
+  printf -- '-i %s -o %s -s %s/32 -d %s/32 -p udp --dport 53 -j ACCEPT\n' \
+    "$bridge" "$uplink" "$source_ip" "$resolver"
+}
+
+container_bridge_ip() {
+  docker inspect --format "{{with index .NetworkSettings.Networks \"$2\"}}{{.IPAddress}}{{end}}" "$1"
 }
 
 reconcile_node_red() {
@@ -167,7 +181,7 @@ reconcile_node_red() {
     return
   fi
 
-  resolver=$(sidecar_resolver node-red-ts)
+  resolver=$(container_resolver node-red-ts)
   if [[ ! $app_ip =~ $ipv4 || ! $sidecar_ip =~ $ipv4 || ! $resolver =~ $ipv4 ||
     $app_ip == "$sidecar_ip" || $resolver == "$app_ip" || $resolver == "$sidecar_ip" ]]; then
     printf 'Expected distinct Node-RED container addresses and one IPv4 resolver.\n' >&2
@@ -183,7 +197,7 @@ reconcile_node_red() {
 }
 
 reconcile_litellm_dns() {
-  local containers resolver sidecar_ip attachments network metadata bridge uplink
+  local containers resolver sidecar_ip attachments network dns_rule
 
   containers=$(docker ps --format '{{.Names}}')
   if ! grep -qxF -- litellm-ts <<<"$containers"; then
@@ -192,7 +206,7 @@ reconcile_litellm_dns() {
   fi
 
   # Before the updated Compose release, the sidecar inherits Docker's upstream resolvers.
-  resolver=$(sidecar_resolver litellm-ts)
+  resolver=$(container_resolver litellm-ts)
   if [[ -z $resolver ]]; then
     remove_managed_chain "$litellm_dns_chain"
     return
@@ -214,17 +228,67 @@ reconcile_litellm_dns() {
     return 1
   fi
 
-  metadata=$(resolve_bridge "$network" false)
-  read -r bridge _ <<<"$metadata"
-  uplink=$(resolve_uplink "$resolver" "$sidecar_ip" "$bridge")
-  reconcile_managed_chain "$litellm_dns_chain" \
-    "-i $bridge -o $uplink -s $sidecar_ip/32 -d $resolver/32 -p udp --dport 53 -j ACCEPT"
+  dns_rule=$(docker_bridge_dns_rule "$network" "$sidecar_ip" "$resolver")
+  reconcile_managed_chain "$litellm_dns_chain" "$dns_rule"
+}
+
+reconcile_open_webui() {
+  local backend_network=homelab-services_open-webui_internal
+  local app_network=homelab-services_ai_network sidecar_network=homelab-services_ts_egress
+  local containers resolver app_resolver app_ip sidecar_ip app_dns_ip sidecar_dns_ip
+  local address metadata backend_bridge app_dns_rule sidecar_dns_rule
+
+  containers=$(docker ps --format '{{.Names}}')
+  if ! grep -qxF -- open-webui <<<"$containers" || ! grep -qxF -- open-webui-ts <<<"$containers"; then
+    remove_managed_chain "$open_webui_chain"
+    return
+  fi
+
+  # The bridge-only Compose release explicitly configures DNS on both containers.
+  resolver=$(container_resolver open-webui-ts)
+  if [[ -z $resolver ]]; then
+    remove_managed_chain "$open_webui_chain"
+    return
+  fi
+  app_resolver=$(container_resolver open-webui)
+  if [[ ! $resolver =~ $ipv4 || $resolver != "$app_resolver" ]]; then
+    printf 'Expected the same IPv4 DNS resolver for Open WebUI and its sidecar.\n' >&2
+    return 1
+  fi
+
+  app_ip=$(container_bridge_ip open-webui "$backend_network")
+  sidecar_ip=$(container_bridge_ip open-webui-ts "$backend_network")
+  app_dns_ip=$(container_bridge_ip open-webui "$app_network")
+  sidecar_dns_ip=$(container_bridge_ip open-webui-ts "$sidecar_network")
+  for address in "$app_ip" "$sidecar_ip" "$app_dns_ip" "$sidecar_dns_ip"; do
+    if [[ -z $address ]]; then
+      remove_managed_chain "$open_webui_chain"
+      return
+    fi
+    if [[ ! $address =~ $ipv4 || $address == "$resolver" ]]; then
+      printf 'Expected IPv4 addresses for the Open WebUI bridge attachments.\n' >&2
+      return 1
+    fi
+  done
+  if [[ $app_ip == "$sidecar_ip" ]]; then
+    printf 'Expected distinct Open WebUI and sidecar backend addresses.\n' >&2
+    return 1
+  fi
+
+  metadata=$(resolve_bridge "$backend_network" true)
+  read -r backend_bridge _ <<<"$metadata"
+  app_dns_rule=$(docker_bridge_dns_rule "$app_network" "$app_dns_ip" "$resolver")
+  sidecar_dns_rule=$(docker_bridge_dns_rule "$sidecar_network" "$sidecar_dns_ip" "$resolver")
+  reconcile_managed_chain "$open_webui_chain" \
+    "-i $backend_bridge -o $backend_bridge -s $sidecar_ip/32 -d $app_ip/32 -p tcp --dport 8080 -j ACCEPT" \
+    "$app_dns_rule" "$sidecar_dns_rule"
 }
 
 iptables -w 5 -S "$chain" >/dev/null
 if [[ $operation == remove ]]; then
   remove_managed_chain "$node_red_chain"
   remove_managed_chain "$litellm_dns_chain"
+  remove_managed_chain "$open_webui_chain"
 fi
 reconcile_same_bridge homelab-services_postgres_internal true 5432
 if [[ ${ALLOW_LITELLM_FORWARDING:-} == TRUE ]]; then
@@ -233,4 +297,5 @@ fi
 if [[ $operation == apply ]]; then
   reconcile_node_red
   reconcile_litellm_dns
+  reconcile_open_webui
 fi
