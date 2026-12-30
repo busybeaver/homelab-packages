@@ -286,9 +286,8 @@ reconcile_open_webui() {
 }
 
 reconcile_beszel() {
-  local backend_network=homelab-services_beszel-hub_internal
-  local egress_network=homelab-services_ts_egress
-  local containers resolver hub_ip sidecar_ip egress_ip metadata bridge dns_rule
+  local network=homelab-services_beszel-hub_bridge
+  local containers resolver hub_resolver hub_ip sidecar_ip metadata bridge hub_uplink sidecar_uplink
 
   containers=$(docker ps --format '{{.Names}}')
   if ! grep -qxF -- beszel-hub <<<"$containers" || ! grep -qxF -- beszel-hub-ts <<<"$containers"; then
@@ -296,32 +295,29 @@ reconcile_beszel() {
     return
   fi
 
-  # Before the updated services release, the sidecar inherits Docker's upstream resolvers.
-  resolver=$(container_resolver beszel-hub-ts)
-  if [[ -z $resolver ]]; then
+  hub_ip=$(container_bridge_ip beszel-hub "$network")
+  sidecar_ip=$(container_bridge_ip beszel-hub-ts "$network")
+  if [[ -z $hub_ip || -z $sidecar_ip ]]; then
     remove_managed_chain "$beszel_chain"
     return
   fi
 
-  hub_ip=$(container_bridge_ip beszel-hub "$backend_network")
-  sidecar_ip=$(container_bridge_ip beszel-hub-ts "$backend_network")
-  egress_ip=$(container_bridge_ip beszel-hub-ts "$egress_network")
-  if [[ -z $hub_ip || -z $sidecar_ip || -z $egress_ip ]]; then
-    remove_managed_chain "$beszel_chain"
-    return
-  fi
-  if [[ ! $resolver =~ $ipv4 || ! $hub_ip =~ $ipv4 || ! $sidecar_ip =~ $ipv4 || ! $egress_ip =~ $ipv4 ||
-    $hub_ip == "$sidecar_ip" || $resolver == "$egress_ip" ]]; then
-    printf 'Expected IPv4 addresses for the Beszel bridge attachments and DNS resolver.\n' >&2
+  resolver=$(container_resolver beszel-hub-ts)
+  hub_resolver=$(container_resolver beszel-hub)
+  if [[ ! $resolver =~ $ipv4 || $resolver != "$hub_resolver" || ! $hub_ip =~ $ipv4 || ! $sidecar_ip =~ $ipv4 ||
+    $hub_ip == "$sidecar_ip" || $resolver == "$hub_ip" || $resolver == "$sidecar_ip" ]]; then
+    printf 'Expected distinct Beszel container addresses and one shared IPv4 resolver.\n' >&2
     return 1
   fi
 
-  metadata=$(resolve_bridge "$backend_network" true)
+  metadata=$(resolve_bridge "$network" false)
   read -r bridge _ <<<"$metadata"
-  dns_rule=$(docker_bridge_dns_rule "$egress_network" "$egress_ip" "$resolver")
+  hub_uplink=$(resolve_uplink "$resolver" "$hub_ip" "$bridge")
+  sidecar_uplink=$(resolve_uplink "$resolver" "$sidecar_ip" "$bridge")
   reconcile_managed_chain "$beszel_chain" \
     "-i $bridge -o $bridge -s $sidecar_ip/32 -d $hub_ip/32 -p tcp --dport 8090 -j ACCEPT" \
-    "$dns_rule"
+    "-i $bridge -o $hub_uplink -s $hub_ip/32 -d $resolver/32 -p udp --dport 53 -j ACCEPT" \
+    "-i $bridge -o $sidecar_uplink -s $sidecar_ip/32 -d $resolver/32 -p udp --dport 53 -j ACCEPT"
 }
 
 iptables -w 5 -S "$chain" >/dev/null
