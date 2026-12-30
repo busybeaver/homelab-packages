@@ -6,6 +6,7 @@ chain=FORWARD_FIREWALL
 node_red_chain=HOMELAB_NODE_RED
 litellm_dns_chain=HOMELAB_LITELLM_DNS
 open_webui_chain=HOMELAB_OPEN_WEBUI
+beszel_chain=HOMELAB_BESZEL
 node_red_network=homelab-services_node-red_bridge
 ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 # Keep the original lock so an older invocation and its replacement cannot overlap.
@@ -284,11 +285,51 @@ reconcile_open_webui() {
     "$app_dns_rule" "$sidecar_dns_rule"
 }
 
+reconcile_beszel() {
+  local backend_network=homelab-services_beszel-hub_internal
+  local egress_network=homelab-services_ts_egress
+  local containers resolver hub_ip sidecar_ip egress_ip metadata bridge dns_rule
+
+  containers=$(docker ps --format '{{.Names}}')
+  if ! grep -qxF -- beszel-hub <<<"$containers" || ! grep -qxF -- beszel-hub-ts <<<"$containers"; then
+    remove_managed_chain "$beszel_chain"
+    return
+  fi
+
+  # Before the updated services release, the sidecar inherits Docker's upstream resolvers.
+  resolver=$(container_resolver beszel-hub-ts)
+  if [[ -z $resolver ]]; then
+    remove_managed_chain "$beszel_chain"
+    return
+  fi
+
+  hub_ip=$(container_bridge_ip beszel-hub "$backend_network")
+  sidecar_ip=$(container_bridge_ip beszel-hub-ts "$backend_network")
+  egress_ip=$(container_bridge_ip beszel-hub-ts "$egress_network")
+  if [[ -z $hub_ip || -z $sidecar_ip || -z $egress_ip ]]; then
+    remove_managed_chain "$beszel_chain"
+    return
+  fi
+  if [[ ! $resolver =~ $ipv4 || ! $hub_ip =~ $ipv4 || ! $sidecar_ip =~ $ipv4 || ! $egress_ip =~ $ipv4 ||
+    $hub_ip == "$sidecar_ip" || $resolver == "$egress_ip" ]]; then
+    printf 'Expected IPv4 addresses for the Beszel bridge attachments and DNS resolver.\n' >&2
+    return 1
+  fi
+
+  metadata=$(resolve_bridge "$backend_network" true)
+  read -r bridge _ <<<"$metadata"
+  dns_rule=$(docker_bridge_dns_rule "$egress_network" "$egress_ip" "$resolver")
+  reconcile_managed_chain "$beszel_chain" \
+    "-i $bridge -o $bridge -s $sidecar_ip/32 -d $hub_ip/32 -p tcp --dport 8090 -j ACCEPT" \
+    "$dns_rule"
+}
+
 iptables -w 5 -S "$chain" >/dev/null
 if [[ $operation == remove ]]; then
   remove_managed_chain "$node_red_chain"
   remove_managed_chain "$litellm_dns_chain"
   remove_managed_chain "$open_webui_chain"
+  remove_managed_chain "$beszel_chain"
 fi
 reconcile_same_bridge homelab-services_postgres_internal true 5432
 if [[ ${ALLOW_LITELLM_FORWARDING:-} == TRUE ]]; then
@@ -298,4 +339,5 @@ if [[ $operation == apply ]]; then
   reconcile_node_red
   reconcile_litellm_dns
   reconcile_open_webui
+  reconcile_beszel
 fi
