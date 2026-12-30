@@ -116,6 +116,8 @@ compatibility wrapper that passes the arguments and environment to the new scrip
 - **Open WebUI** allows the sidecar to reach the app on TCP 8080 over their private bridge. The app and sidecar
   can reach their configured IPv4 resolver on UDP 53 over their respective outbound bridges. These rules
   activate with the bridge-only services release and are removed if the container attachments disappear.
+- **Beszel Hub** allows the sidecar to reach the hub on TCP 8090 over their private bridge and to query its
+  configured IPv4 resolver over UDP 53. These rules activate with the services release that sets the sidecar DNS.
 
 To remove the managed rules, disable the task and run the same command with `remove` instead of `apply`.
 Use the same value of `ALLOW_LITELLM_FORWARDING` if you enabled the optional rule.
