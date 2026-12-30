@@ -135,7 +135,8 @@ reconcile_managed_chain() {
 }
 
 sidecar_resolver() {
-  docker inspect --format '{{if eq (len .HostConfig.Dns) 1}}{{index .HostConfig.Dns 0}}{{end}}' "$1"
+  # Docker can report null when a sidecar inherits the host's resolvers.
+  docker inspect --format '{{with .HostConfig.Dns}}{{if eq (len .) 1}}{{index . 0}}{{end}}{{end}}' "$1"
 }
 
 resolve_uplink() {
