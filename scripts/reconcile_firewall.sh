@@ -30,6 +30,7 @@ if ! mkdir "$lock" 2>/dev/null; then
   printf 'Could not acquire %s\n' "$lock" >&2
   exit 1
 fi
+
 trap 'rmdir "$lock"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
