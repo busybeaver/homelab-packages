@@ -60,5 +60,8 @@ jobs:
       - name: Test - maintenance scripts
         run: bash tests/maintenance_scripts_test.sh
 
+      - name: Test LiteLLM app DNS forwarding
+        run: bash tests/litellm_dns_firewall_test.sh
+
       - name: Test Magpie firewall forwarding
         run: bash tests/magpie_firewall_test.sh

@@ -5,6 +5,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 chain=FORWARD_FIREWALL
 node_red_chain=HOMELAB_NODE_RED
 litellm_dns_chain=HOMELAB_LITELLM_DNS
+litellm_app_dns_chain=HOMELAB_LITELLM_APP_DNS
 open_webui_chain=HOMELAB_OPEN_WEBUI
 beszel_chain=HOMELAB_BESZEL
 magpie_chain=HOMELAB_MAGPIE
@@ -235,6 +236,31 @@ reconcile_litellm_dns() {
   reconcile_managed_chain "$litellm_dns_chain" "$dns_rule"
 }
 
+reconcile_litellm_app_dns() {
+  local network=homelab-services_ai_network
+  local containers resolver app_ip dns_rule
+
+  containers=$(docker ps --format '{{.Names}}')
+  if ! grep -qxF -- litellm <<<"$containers"; then
+    remove_managed_chain "$litellm_app_dns_chain"
+    return
+  fi
+
+  resolver=$(container_resolver litellm)
+  app_ip=$(container_bridge_ip litellm "$network")
+  if [[ -z $resolver || -z $app_ip ]]; then
+    remove_managed_chain "$litellm_app_dns_chain"
+    return
+  fi
+  if [[ ! $resolver =~ $ipv4 || ! $app_ip =~ $ipv4 || $resolver == "$app_ip" ]]; then
+    printf 'Expected distinct IPv4 addresses for LiteLLM and its resolver.\n' >&2
+    return 1
+  fi
+
+  dns_rule=$(docker_bridge_dns_rule "$network" "$app_ip" "$resolver")
+  reconcile_managed_chain "$litellm_app_dns_chain" "$dns_rule"
+}
+
 reconcile_open_webui() {
   local backend_network=homelab-services_open-webui_internal
   local app_network=homelab-services_ai_network sidecar_network=homelab-services_ts_egress
@@ -374,6 +400,7 @@ iptables -w 5 -S "$chain" >/dev/null
 if [[ $operation == remove ]]; then
   remove_managed_chain "$node_red_chain"
   remove_managed_chain "$litellm_dns_chain"
+  remove_managed_chain "$litellm_app_dns_chain"
   remove_managed_chain "$open_webui_chain"
   remove_managed_chain "$beszel_chain"
   remove_managed_chain "$magpie_chain"
@@ -385,6 +412,7 @@ fi
 if [[ $operation == apply ]]; then
   reconcile_node_red
   reconcile_litellm_dns
+  reconcile_litellm_app_dns
   reconcile_open_webui
   reconcile_beszel
   reconcile_magpie
