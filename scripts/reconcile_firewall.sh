@@ -7,6 +7,7 @@ node_red_chain=HOMELAB_NODE_RED
 litellm_dns_chain=HOMELAB_LITELLM_DNS
 open_webui_chain=HOMELAB_OPEN_WEBUI
 beszel_chain=HOMELAB_BESZEL
+magpie_chain=HOMELAB_MAGPIE
 node_red_network=homelab-services_node-red_bridge
 ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 # Keep the original lock so an older invocation and its replacement cannot overlap.
@@ -321,12 +322,61 @@ reconcile_beszel() {
     "-i $bridge -o $sidecar_uplink -s $sidecar_ip/32 -d $resolver/32 -p udp --dport 53 -j ACCEPT"
 }
 
+reconcile_magpie() {
+  local api_network=homelab-services_magpie_internal web_network=homelab-services_magpie_bridge
+  local containers resolver sidecar_resolver litellm_ip gateway_ip web_ip sidecar_ip address
+  local metadata api_bridge web_bridge app_dns_rule sidecar_dns_rule
+
+  containers=$(docker ps --format '{{.Names}}')
+  if ! grep -qxF -- magpie <<<"$containers" || ! grep -qxF -- magpie-ts <<<"$containers" ||
+    ! grep -qxF -- litellm <<<"$containers"; then
+    remove_managed_chain "$magpie_chain"
+    return
+  fi
+
+  litellm_ip=$(container_bridge_ip litellm "$api_network")
+  gateway_ip=$(container_bridge_ip magpie "$api_network")
+  web_ip=$(container_bridge_ip magpie "$web_network")
+  sidecar_ip=$(container_bridge_ip magpie-ts "$web_network")
+  for address in "$litellm_ip" "$gateway_ip" "$web_ip" "$sidecar_ip"; do
+    if [[ -z $address ]]; then
+      remove_managed_chain "$magpie_chain"
+      return
+    fi
+    if [[ ! $address =~ $ipv4 ]]; then
+      printf 'Expected IPv4 addresses for the Magpie bridge attachments.\n' >&2
+      return 1
+    fi
+  done
+
+  resolver=$(container_resolver magpie)
+  sidecar_resolver=$(container_resolver magpie-ts)
+  if [[ ! $resolver =~ $ipv4 || $resolver != "$sidecar_resolver" ||
+    $resolver == "$web_ip" || $resolver == "$sidecar_ip" ||
+    $litellm_ip == "$gateway_ip" || $web_ip == "$sidecar_ip" ]]; then
+    printf 'Expected distinct Magpie endpoints and one shared IPv4 resolver.\n' >&2
+    return 1
+  fi
+
+  metadata=$(resolve_bridge "$api_network" true)
+  read -r api_bridge _ <<<"$metadata"
+  metadata=$(resolve_bridge "$web_network" false)
+  read -r web_bridge _ <<<"$metadata"
+  app_dns_rule=$(docker_bridge_dns_rule "$web_network" "$web_ip" "$resolver")
+  sidecar_dns_rule=$(docker_bridge_dns_rule "$web_network" "$sidecar_ip" "$resolver")
+  reconcile_managed_chain "$magpie_chain" \
+    "-i $api_bridge -o $api_bridge -s $litellm_ip/32 -d $gateway_ip/32 -p tcp --dport 3425 -j ACCEPT" \
+    "-i $web_bridge -o $web_bridge -s $sidecar_ip/32 -d $web_ip/32 -p tcp --dport 3430 -j ACCEPT" \
+    "$app_dns_rule" "$sidecar_dns_rule"
+}
+
 iptables -w 5 -S "$chain" >/dev/null
 if [[ $operation == remove ]]; then
   remove_managed_chain "$node_red_chain"
   remove_managed_chain "$litellm_dns_chain"
   remove_managed_chain "$open_webui_chain"
   remove_managed_chain "$beszel_chain"
+  remove_managed_chain "$magpie_chain"
 fi
 reconcile_same_bridge homelab-services_postgres_internal true 5432
 if [[ ${ALLOW_LITELLM_FORWARDING:-} == TRUE ]]; then
@@ -337,4 +387,5 @@ if [[ $operation == apply ]]; then
   reconcile_litellm_dns
   reconcile_open_webui
   reconcile_beszel
+  reconcile_magpie
 fi
