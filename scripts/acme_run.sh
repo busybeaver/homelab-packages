@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # renovate: datasource=docker depName=neilpang/acme.sh versioning=docker
-IMAGE_VERSION=3.1.8@sha256:7b891f6d5740b3bf3a428c23dc322bf66efd68d9691c5f9259c59b6e50fa1ec6
+IMAGE_VERSION=3.1.8@sha256:dfe04d8b59da9d3cfaaf3fc9339ad06492a6c85fc4cce0c0ba94ed9966a9f22f
 
 die() {
   printf '%s\n' "$*" >&2
