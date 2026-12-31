@@ -119,6 +119,10 @@ compatibility wrapper that passes the arguments and environment to the new scrip
 - **Beszel Hub** allows the sidecar to reach the hub on TCP 8090 over their dedicated bridge. Both containers
   can reach their configured IPv4 resolver on UDP 53. These rules activate with the bridge-only services release.
   DSM's LAN firewall rule controls access to the published hub port.
+- **Magpie** allows TCP 3425 from LiteLLM on the private inference bridge and TCP 3430 from the Magpie sidecar
+  on the separate administration bridge. It permits UDP 53 to the configured resolver for Magpie and its
+  sidecar. The host publishes neither service port. The rules are removed if the required containers or
+  attachments disappear.
 
 To remove the managed rules, disable the task and run the same command with `remove` instead of `apply`.
 Use the same value of `ALLOW_LITELLM_FORWARDING` if you enabled the optional rule.
