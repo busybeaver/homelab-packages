@@ -50,10 +50,12 @@ reconcile_managed_chain() { printf '%s\n' "$@"; }
 remove_managed_chain() { printf 'remove %s\n' "$1"; }
 
 test "$(reconcile_litellm_app_dns)" = "$litellm_app_dns_chain
--i br-ai -o eth0 -s 198.51.100.3/32 -d 192.0.2.53/32 -p udp --dport 53 -j ACCEPT"
+-i br-ai -o eth0 -s 198.51.100.3/32 -d 192.0.2.53/32 -p udp --dport 53 -j ACCEPT
+-i br-ai -o eth0 -s 198.51.100.3/32 -d 192.0.2.53/32 -p tcp --dport 53 -j ACCEPT"
 fixture_app_ip=198.51.100.7
 test "$(reconcile_litellm_app_dns)" = "$litellm_app_dns_chain
--i br-ai -o eth0 -s 198.51.100.7/32 -d 192.0.2.53/32 -p udp --dport 53 -j ACCEPT"
+-i br-ai -o eth0 -s 198.51.100.7/32 -d 192.0.2.53/32 -p udp --dport 53 -j ACCEPT
+-i br-ai -o eth0 -s 198.51.100.7/32 -d 192.0.2.53/32 -p tcp --dport 53 -j ACCEPT"
 fixture_app_ip=
 test "$(reconcile_litellm_app_dns)" = "remove $litellm_app_dns_chain"
 fixture_app_ip=198.51.100.7

@@ -157,12 +157,12 @@ resolve_uplink() {
 }
 
 docker_bridge_dns_rule() {
-  local network=$1 source_ip=$2 resolver=$3 metadata bridge uplink
+  local network=$1 source_ip=$2 resolver=$3 protocol=${4:-udp} metadata bridge uplink
   metadata=$(resolve_bridge "$network" false)
   read -r bridge _ <<<"$metadata"
   uplink=$(resolve_uplink "$resolver" "$source_ip" "$bridge")
-  printf -- '-i %s -o %s -s %s/32 -d %s/32 -p udp --dport 53 -j ACCEPT\n' \
-    "$bridge" "$uplink" "$source_ip" "$resolver"
+  printf -- '-i %s -o %s -s %s/32 -d %s/32 -p %s --dport 53 -j ACCEPT\n' \
+    "$bridge" "$uplink" "$source_ip" "$resolver" "$protocol"
 }
 
 container_bridge_ip() {
@@ -238,7 +238,7 @@ reconcile_litellm_dns() {
 
 reconcile_litellm_app_dns() {
   local network=homelab-services_ai_network
-  local containers resolver app_ip dns_rule
+  local containers resolver app_ip udp_rule tcp_rule
 
   containers=$(docker ps --format '{{.Names}}')
   if ! grep -qxF -- litellm <<<"$containers"; then
@@ -257,8 +257,9 @@ reconcile_litellm_app_dns() {
     return 1
   fi
 
-  dns_rule=$(docker_bridge_dns_rule "$network" "$app_ip" "$resolver")
-  reconcile_managed_chain "$litellm_app_dns_chain" "$dns_rule"
+  udp_rule=$(docker_bridge_dns_rule "$network" "$app_ip" "$resolver")
+  tcp_rule=$(docker_bridge_dns_rule "$network" "$app_ip" "$resolver" tcp)
+  reconcile_managed_chain "$litellm_app_dns_chain" "$udp_rule" "$tcp_rule"
 }
 
 reconcile_open_webui() {
