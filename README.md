@@ -110,9 +110,9 @@ compatibility wrapper that passes the arguments and environment to the new scrip
   The script discovers the current container addresses and interfaces. It removes its Node-RED rules if
   the dedicated bridge or either container attachment is absent. DSM's LAN firewall rule still controls
   access to the published Node-RED port.
-- **LiteLLM** allows UDP 53 from the app and its sidecar to their configured IPv4 resolvers. The app rule
-  uses its current address on the AI bridge and activates when the services release sets the app's `dns` value.
-  The sidecar rule follows the sidecar's current outbound Docker bridge.
+- **LiteLLM** allows UDP and TCP 53 from the app to its configured IPv4 resolver. The TCP rule allows DNS
+  servers to return truncated UDP replies and have LiteLLM retry over TCP. Both rules use the current app
+  address on the AI bridge. The sidecar keeps UDP 53 on its current outbound Docker bridge.
   The same-bridge TCP 4000 rule remains optional. Set `ALLOW_LITELLM_FORWARDING=TRUE` when it is needed.
 - **Open WebUI** allows the sidecar to reach the app on TCP 8080 over their private bridge. The app and sidecar
   can reach their configured IPv4 resolver on UDP 53 over their respective outbound bridges. These rules
