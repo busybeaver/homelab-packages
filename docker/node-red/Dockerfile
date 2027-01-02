@@ -19,7 +19,7 @@ RUN --mount=type=cache,id=apk,sharing=locked,target=/var/cache/apk \
 USER 1000
 
 # renovate: datasource=npm depName=node-red-contrib-homekit-bridged versioning=npm
-ARG NODE_RED_HOMEKIT_BRIDGED_VERSION=1.7.3
+ARG NODE_RED_HOMEKIT_BRIDGED_VERSION=2.0.1
 # renovate: datasource=npm depName=node-red-contrib-huemagic versioning=npm
 ARG NODE_RED_HUEMAGIC_VERSION=5.2.3
 # renovate: datasource=npm depName=node-red-node-pushover versioning=npm
